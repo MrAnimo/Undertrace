@@ -18,6 +18,9 @@ pub enum SessionError {
 
     #[error("Evidence not found")]
     EvidenceNotFound,
+
+    #[error("Hypothesis not found")]
+    HypothesisNotFound,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,8 +61,18 @@ impl InvestigationSession {
         Ok(())
     }
 
-    pub fn add_hypothesis(&mut self, hypothesis: Hypothesis) {
+    pub fn add_hypothesis(
+        &mut self,
+        hypothesis: Hypothesis,
+    ) -> Result<(), SessionError> {
+        for evidence_id in &hypothesis.evidence {
+            if !self.evidence.iter().any(|e| e.id == *evidence_id) {
+                return Err(SessionError::EvidenceNotFound);
+            }
+        }
+
         self.hypotheses.push(hypothesis);
+        Ok(())
     }
 
     pub fn add_evidence(&mut self, evidence: Evidence) -> Result<(), SessionError> {
@@ -80,15 +93,15 @@ impl InvestigationSession {
         hypothesis_id: HypothesisId,
         evidence_id: EvidenceId,
     ) -> Result<(), SessionError> {
-        if !self.evidence.iter().any(|e| e.id == evidence_id) {
-            return Err(SessionError::EvidenceNotFound);
-        }
-
         let hypothesis = self
             .hypotheses
             .iter_mut()
             .find(|h| h.id == hypothesis_id)
-            .ok_or(SessionError::EvidenceNotFound)?;
+            .ok_or(SessionError::HypothesisNotFound)?;
+
+        if !self.evidence.iter().any(|e| e.id == evidence_id) {
+            return Err(SessionError::EvidenceNotFound);
+        }
 
         hypothesis.attach_evidence(evidence_id);
 
