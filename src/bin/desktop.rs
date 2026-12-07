@@ -1,17 +1,25 @@
+use eframe::egui;
 use undertrace::domain::hypothesis::HypothesisStatus;
+use undertrace::domain::ids::TargetId;
 use undertrace::domain::observation::ObservationPayload;
 use undertrace::domain::session::InvestigationSession;
-use eframe::egui;
+use undertrace::domain::target::Target;
 
 struct UndertraceApp {
     selected_view: View,
     session: Option<InvestigationSession>,
+    new_target_name: String,
+    new_target_description: String,
+    editing_target: Option<TargetId>,
+    edit_target_name: String,
+    edit_target_description: String,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
 enum View {
     #[default]
     Overview,
+    Targets,
     Artifacts,
     Observations,
     Hypotheses,
@@ -23,6 +31,11 @@ impl Default for UndertraceApp {
         Self {
             selected_view: View::Overview,
             session: Some(InvestigationSession::new("Untitled Investigation")),
+            new_target_name: String::new(),
+            new_target_description: String::new(),
+            editing_target: None,
+            edit_target_name: String::new(),
+            edit_target_description: String::new(),
         }
     }
 }
@@ -85,6 +98,12 @@ impl eframe::App for UndertraceApp {
                     &mut self.selected_view,
                     View::Evidence,
                     "Evidence",
+                );
+
+                ui.selectable_value(
+                    &mut self.selected_view,
+                    View::Targets,
+                    "Targets",
                 );
             });
 
@@ -431,6 +450,154 @@ impl eframe::App for UndertraceApp {
                                             "• {}",
                                             hypothesis.title
                                         ));
+                                    }
+                                });
+
+                                ui.add_space(6.0);
+                            }
+                        }
+                    } else {
+                        ui.label("No investigation session loaded.");
+                    }
+                }
+
+                View::Targets => {
+                    ui.heading("Targets");
+                    ui.separator();
+
+                    ui.heading("Create Target");
+
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut self.new_target_name);
+
+                    ui.label("Description");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.new_target_description)
+                            .desired_rows(2),
+                    );
+
+                    if ui.button("Create Target").clicked() {
+                        let name = self.new_target_name.trim();
+
+                        if !name.is_empty() {
+                            let mut target = Target::new(name);
+
+                            let description = self.new_target_description.trim();
+
+                            if !description.is_empty() {
+                                target.description = Some(description.to_string());
+                            }
+
+                            if let Some(session) = &mut self.session {
+                                session.add_target(target);
+                            }
+
+                            self.new_target_name.clear();
+                            self.new_target_description.clear();
+                        }
+                    }
+
+                    ui.separator();
+                    ui.heading("Registered Targets");
+
+                    if let Some(targets) = self
+                        .session
+                        .as_ref()
+                        .map(|session| session.targets.clone())
+                    {
+
+                        if targets.is_empty() {
+                            ui.label("No targets registered.");
+                        } else {
+                            ui.label(format!(
+                                "{} targets in this investigation",
+                                targets.len()
+                            ));
+
+                            for target in &targets {
+                                ui.group(|ui| {
+                                    if self.editing_target == Some(target.id) {
+                                        ui.heading("Edit Target");
+
+                                        ui.label("Name");
+                                        ui.text_edit_singleline(
+                                            &mut self.edit_target_name,
+                                        );
+
+                                        ui.label("Description");
+                                        ui.add(
+                                            egui::TextEdit::multiline(
+                                                &mut self.edit_target_description,
+                                            )
+                                            .desired_rows(2),
+                                        );
+
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Save changes").clicked() {
+                                                let name = self
+                                                    .edit_target_name
+                                                    .trim()
+                                                    .to_string();
+
+                                                if !name.is_empty() {
+                                                    let description = self
+                                                        .edit_target_description
+                                                        .trim();
+
+                                                    let description = if description.is_empty() {
+                                                        None
+                                                    } else {
+                                                        Some(description.to_string())
+                                                    };
+
+                                                    if let Some(session) = &mut self.session {
+                                                        let _ = session.update_target(
+                                                            target.id,
+                                                            name,
+                                                            description,
+                                                        );
+                                                    }
+
+                                                    self.editing_target = None;
+                                                    self.edit_target_name.clear();
+                                                    self.edit_target_description.clear();
+                                                }
+                                            }
+
+                                            if ui.button("Cancel").clicked() {
+                                                self.editing_target = None;
+                                                self.edit_target_name.clear();
+                                                self.edit_target_description.clear();
+                                            }
+                                        });
+                                    } else {
+                                        ui.heading(&target.name);
+
+                                        ui.label(format!("ID: {}", target.id.0));
+
+                                        if let Some(description) = &target.description {
+                                            ui.label(description);
+                                        }
+
+                                        ui.label(format!(
+                                            "Associated artifacts: {}",
+                                            target.artifacts.len()
+                                        ));
+
+                                        if target.artifacts.is_empty() {
+                                            ui.label("No artifacts associated.");
+                                        }
+
+                                        if ui.button("Edit").clicked() {
+                                            self.edit_target_name = target.name.clone();
+
+                                            self.edit_target_description = target
+                                                .description
+                                                .clone()
+                                                .unwrap_or_default();
+
+                                            self.editing_target = Some(target.id);
+                                        }
                                     }
                                 });
 

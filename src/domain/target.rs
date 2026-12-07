@@ -25,4 +25,13 @@ impl Target {
             self.artifacts.push(artifact_id);
         }
     }
+
+    pub fn update(
+        &mut self,
+        name: impl Into<String>,
+        description: Option<String>,
+    ) {
+        self.name = name.into();
+        self.description = description;
+    }
 }

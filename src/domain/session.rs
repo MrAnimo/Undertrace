@@ -143,4 +143,21 @@ impl InvestigationSession {
 
         Ok(())
     }
+
+    pub fn update_target(
+        &mut self,
+        target_id: TargetId,
+        name: impl Into<String>,
+        description: Option<String>,
+    ) -> Result<(), SessionError> {
+        let target = self
+            .targets
+            .iter_mut()
+            .find(|t| t.id == target_id)
+            .ok_or(SessionError::TargetNotFound)?;
+
+        target.update(name, description);
+
+        Ok(())
+    }
 }
