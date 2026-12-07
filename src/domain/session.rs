@@ -73,10 +73,7 @@ impl InvestigationSession {
         Ok(())
     }
 
-    pub fn add_hypothesis(
-        &mut self,
-        hypothesis: Hypothesis,
-    ) -> Result<(), SessionError> {
+    pub fn add_hypothesis(&mut self, hypothesis: Hypothesis) -> Result<(), SessionError> {
         for evidence_id in &hypothesis.evidence {
             if !self.evidence.iter().any(|e| e.id == *evidence_id) {
                 return Err(SessionError::EvidenceNotFound);
@@ -157,6 +154,24 @@ impl InvestigationSession {
             .ok_or(SessionError::TargetNotFound)?;
 
         target.update(name, description);
+
+        Ok(())
+    }
+
+    pub fn remove_target(&mut self, target_id: TargetId) -> Result<(), SessionError> {
+        let index = self
+            .targets
+            .iter()
+            .position(|t| t.id == target_id)
+            .ok_or(SessionError::TargetNotFound)?;
+
+        self.targets.remove(index);
+
+        for observation in &mut self.observations {
+            if observation.target_id == Some(target_id) {
+                observation.target_id = None;
+            }
+        }
 
         Ok(())
     }

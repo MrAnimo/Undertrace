@@ -26,11 +26,7 @@ impl Target {
         }
     }
 
-    pub fn update(
-        &mut self,
-        name: impl Into<String>,
-        description: Option<String>,
-    ) {
+    pub fn update(&mut self, name: impl Into<String>, description: Option<String>) {
         self.name = name.into();
         self.description = description;
     }
