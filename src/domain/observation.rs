@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::ids::{ArtifactId, ObservationId};
+use super::ids::{ArtifactId, ObservationId, TargetId};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ObservationSource {
@@ -43,6 +43,7 @@ pub struct Observation {
     pub source: ObservationSource,
     pub timestamp: Option<u64>,
     pub payload: ObservationPayload,
+    pub target_id: Option<TargetId>,
 }
 
 impl Observation {
@@ -53,6 +54,7 @@ impl Observation {
             source,
             timestamp: None,
             payload,
+            target_id: None,
         }
     }
 }

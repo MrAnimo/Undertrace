@@ -6,6 +6,7 @@ use super::{
     hypothesis::{Evidence, Hypothesis},
     ids::*,
     observation::Observation,
+    target::Target,
 };
 
 #[derive(Debug, Error)]
@@ -21,6 +22,9 @@ pub enum SessionError {
 
     #[error("Hypothesis not found")]
     HypothesisNotFound,
+
+    #[error("Target not found")]
+    TargetNotFound,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +36,7 @@ pub struct InvestigationSession {
     pub observations: Vec<Observation>,
     pub hypotheses: Vec<Hypothesis>,
     pub evidence: Vec<Evidence>,
+    pub targets: Vec<Target>,
 }
 
 impl InvestigationSession {
@@ -43,6 +48,7 @@ impl InvestigationSession {
             observations: Vec::new(),
             hypotheses: Vec::new(),
             evidence: Vec::new(),
+            targets: Vec::new(),
         }
     }
 
@@ -54,6 +60,12 @@ impl InvestigationSession {
         if let Some(id) = observation.artifact_id {
             if !self.artifacts.iter().any(|a| a.id == id) {
                 return Err(SessionError::ArtifactNotFound);
+            }
+        }
+
+        if let Some(id) = observation.target_id {
+            if !self.targets.iter().any(|t| t.id == id) {
+                return Err(SessionError::TargetNotFound);
             }
         }
 
@@ -104,6 +116,30 @@ impl InvestigationSession {
         }
 
         hypothesis.attach_evidence(evidence_id);
+
+        Ok(())
+    }
+
+    pub fn add_target(&mut self, target: Target) {
+        self.targets.push(target);
+    }
+
+    pub fn associate_artifact(
+        &mut self,
+        target_id: TargetId,
+        artifact_id: ArtifactId,
+    ) -> Result<(), SessionError> {
+        if !self.artifacts.iter().any(|a| a.id == artifact_id) {
+            return Err(SessionError::ArtifactNotFound);
+        }
+
+        let target = self
+            .targets
+            .iter_mut()
+            .find(|t| t.id == target_id)
+            .ok_or(SessionError::TargetNotFound)?;
+
+        target.attach_artifact(artifact_id);
 
         Ok(())
     }
