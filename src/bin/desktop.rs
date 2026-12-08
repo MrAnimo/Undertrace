@@ -3,7 +3,7 @@ use undertrace::domain::hypothesis::HypothesisStatus;
 use undertrace::domain::ids::TargetId;
 use undertrace::domain::observation::ObservationPayload;
 use undertrace::domain::session::InvestigationSession;
-use undertrace::domain::target::Target;
+use undertrace::domain::target::{Target, TargetCategory};
 
 struct UndertraceApp {
     selected_view: View,
@@ -13,6 +13,8 @@ struct UndertraceApp {
     editing_target: Option<TargetId>,
     edit_target_name: String,
     edit_target_description: String,
+    new_target_category: TargetCategory,
+    edit_target_category: TargetCategory,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -36,6 +38,8 @@ impl Default for UndertraceApp {
             editing_target: None,
             edit_target_name: String::new(),
             edit_target_description: String::new(),
+            new_target_category: TargetCategory::Unclassified,
+            edit_target_category: TargetCategory::Unclassified,
         }
     }
 }
@@ -394,11 +398,15 @@ impl eframe::App for UndertraceApp {
                 ui.label("Description");
                 ui.add(egui::TextEdit::multiline(&mut self.new_target_description).desired_rows(2));
 
+                target_category_selector(ui, &mut self.new_target_category);
+
                 if ui.button("Create Target").clicked() {
                     let name = self.new_target_name.trim();
 
                     if !name.is_empty() {
                         let mut target = Target::new(name);
+
+                        target.category = self.new_target_category;
 
                         let description = self.new_target_description.trim();
 
@@ -412,6 +420,7 @@ impl eframe::App for UndertraceApp {
 
                         self.new_target_name.clear();
                         self.new_target_description.clear();
+                        self.new_target_category = TargetCategory::Unclassified;
                     }
                 }
 
@@ -441,6 +450,11 @@ impl eframe::App for UndertraceApp {
                                         .desired_rows(2),
                                     );
 
+                                    target_category_selector(
+                                        ui,
+                                        &mut self.edit_target_category,
+                                    );
+
                                     ui.horizontal(|ui| {
                                         if ui.button("Save changes").clicked() {
                                             let name = self.edit_target_name.trim().to_string();
@@ -460,12 +474,15 @@ impl eframe::App for UndertraceApp {
                                                         target.id,
                                                         name,
                                                         description,
+                                                        self.edit_target_category,
                                                     );
                                                 }
 
                                                 self.editing_target = None;
                                                 self.edit_target_name.clear();
                                                 self.edit_target_description.clear();
+                                                self.edit_target_category =
+                                                    TargetCategory::Unclassified;
                                             }
                                         }
 
@@ -473,10 +490,14 @@ impl eframe::App for UndertraceApp {
                                             self.editing_target = None;
                                             self.edit_target_name.clear();
                                             self.edit_target_description.clear();
+                                            self.edit_target_category =
+                                                TargetCategory::Unclassified;
                                         }
                                     });
                                 } else {
                                     ui.heading(&target.name);
+
+                                    ui.label(target_category_label(target.category));
 
                                     ui.label(format!("ID: {}", target.id.0));
 
@@ -499,6 +520,8 @@ impl eframe::App for UndertraceApp {
 
                                             self.edit_target_description =
                                                 target.description.clone().unwrap_or_default();
+
+                                            self.edit_target_category = target.category;
 
                                             self.editing_target = Some(target.id);
                                         }
@@ -527,6 +550,33 @@ impl eframe::App for UndertraceApp {
             }
         });
     }
+}
+
+fn target_category_label(category: TargetCategory) -> &'static str {
+    match category {
+        TargetCategory::Unclassified => "Unclassified",
+        TargetCategory::Device => "Device",
+        TargetCategory::System => "System",
+        TargetCategory::Process => "Process",
+        TargetCategory::Component => "Component",
+        TargetCategory::Other => "Other",
+    }
+}
+
+fn target_category_selector(
+    ui: &mut egui::Ui,
+    category: &mut TargetCategory,
+) {
+    egui::ComboBox::from_label("Category")
+        .selected_text(target_category_label(*category))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(category, TargetCategory::Unclassified, "Unclassified");
+            ui.selectable_value(category, TargetCategory::Device, "Device");
+            ui.selectable_value(category, TargetCategory::System, "System");
+            ui.selectable_value(category, TargetCategory::Process, "Process");
+            ui.selectable_value(category, TargetCategory::Component, "Component");
+            ui.selectable_value(category, TargetCategory::Other, "Other");
+        });
 }
 
 fn main() -> eframe::Result<()> {

@@ -6,7 +6,7 @@ use super::{
     hypothesis::{Evidence, Hypothesis},
     ids::*,
     observation::Observation,
-    target::Target,
+    target::{Target, TargetCategory},
 };
 
 #[derive(Debug, Error)]
@@ -146,6 +146,7 @@ impl InvestigationSession {
         target_id: TargetId,
         name: impl Into<String>,
         description: Option<String>,
+        category: TargetCategory,
     ) -> Result<(), SessionError> {
         let target = self
             .targets
@@ -153,7 +154,7 @@ impl InvestigationSession {
             .find(|t| t.id == target_id)
             .ok_or(SessionError::TargetNotFound)?;
 
-        target.update(name, description);
+        target.update(name, description, category);
 
         Ok(())
     }

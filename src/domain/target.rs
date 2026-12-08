@@ -2,11 +2,22 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::{ArtifactId, TargetId};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TargetCategory {
+    Unclassified,
+    Device,
+    System,
+    Process,
+    Component,
+    Other,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Target {
     pub id: TargetId,
     pub name: String,
     pub description: Option<String>,
+    pub category: TargetCategory,
     pub artifacts: Vec<ArtifactId>,
 }
 
@@ -16,6 +27,7 @@ impl Target {
             id: TargetId::new(),
             name: name.into(),
             description: None,
+            category: TargetCategory::Unclassified,
             artifacts: Vec::new(),
         }
     }
@@ -26,8 +38,14 @@ impl Target {
         }
     }
 
-    pub fn update(&mut self, name: impl Into<String>, description: Option<String>) {
+    pub fn update(
+        &mut self,
+        name: impl Into<String>,
+        description: Option<String>,
+        category: TargetCategory,
+    ) {
         self.name = name.into();
         self.description = description;
+        self.category = category;
     }
 }
