@@ -194,6 +194,26 @@ impl InvestigationSession {
         Ok(())
     }
 
+    pub fn disassociate_artifact(
+        &mut self,
+        target_id: TargetId,
+        artifact_id: ArtifactId,
+    ) -> Result<(), SessionError> {
+        if !self.artifacts.iter().any(|a| a.id == artifact_id) {
+            return Err(SessionError::ArtifactNotFound);
+        }
+
+        let target = self
+            .targets
+            .iter_mut()
+            .find(|t| t.id == target_id)
+            .ok_or(SessionError::TargetNotFound)?;
+
+        target.detach_artifact(artifact_id);
+
+        Ok(())
+    }
+
     pub fn update_target(
         &mut self,
         target_id: TargetId,

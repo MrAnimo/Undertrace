@@ -37,6 +37,9 @@ impl Target {
             self.artifacts.push(artifact_id);
         }
     }
+    pub fn detach_artifact(&mut self, artifact_id: ArtifactId) {
+        self.artifacts.retain(|id| *id != artifact_id);
+    }
 
     pub fn update(
         &mut self,

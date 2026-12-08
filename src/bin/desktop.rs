@@ -32,6 +32,9 @@ struct UndertraceApp {
     edit_artifact_format: String,
     edit_artifact_architecture: String,
     edit_artifact_source: String,
+
+    selected_artifact_for_target: Option<ArtifactId>,
+    selected_target_for_artifact: Option<TargetId>,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -72,6 +75,9 @@ impl Default for UndertraceApp {
             edit_artifact_format: String::new(),
             edit_artifact_architecture: String::new(),
             edit_artifact_source: String::new(),
+
+            selected_artifact_for_target: None,
+            selected_target_for_artifact: None,
         }
     }
 }
@@ -244,6 +250,12 @@ impl eframe::App for UndertraceApp {
                     .as_ref()
                     .map(|session| session.artifacts.clone());
 
+                let targets = self
+                    .session
+                    .as_ref()
+                    .map(|session| session.targets.clone())
+                    .unwrap_or_default();
+
                 if let Some(artifacts) = artifacts {
                     if artifacts.is_empty() {
                         ui.label("No artifacts registered.");
@@ -376,6 +388,76 @@ impl eframe::App for UndertraceApp {
 
                                     if let Some(source) = &artifact.source {
                                         ui.label(format!("Source: {}", source));
+                                    }
+
+                                    ui.separator();
+                                    ui.label("Associated Targets");
+
+                                    if targets.is_empty() {
+                                        ui.label("No targets registered.");
+                                    } else {
+                                        egui::ComboBox::from_id_salt((
+                                            "artifact_target_selector",
+                                            artifact.id,
+                                        ))
+                                        .selected_text(
+                                            self.selected_target_for_artifact
+                                                .and_then(|id| {
+                                                    targets
+                                                        .iter()
+                                                        .find(|target| target.id == id)
+                                                        .map(|target| target.name.as_str())
+                                                })
+                                                .unwrap_or("Select a target..."),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for target in &targets {
+                                                ui.selectable_value(
+                                                    &mut self.selected_target_for_artifact,
+                                                    Some(target.id),
+                                                    &target.name,
+                                                );
+                                            }
+                                        });
+
+                                        if ui.button("Associate Target").clicked() {
+                                            if let Some(target_id) =
+                                                self.selected_target_for_artifact
+                                            {
+                                                if let Some(session) = &mut self.session {
+                                                    let _ = session.associate_artifact(
+                                                        target_id,
+                                                        artifact.id,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    let associated_targets: Vec<_> = targets
+                                        .iter()
+                                        .filter(|target| {
+                                            target.artifacts.contains(&artifact.id)
+                                        })
+                                        .collect();
+
+                                    if associated_targets.is_empty() {
+                                        ui.label("No targets associated.");
+                                    } else {
+                                        for target in associated_targets {
+                                            ui.horizontal(|ui| {
+                                                ui.label(&target.name);
+
+                                                if ui.button("Disassociate").clicked() {
+                                                    if let Some(session) = &mut self.session {
+                                                        let _ = session.disassociate_artifact(
+                                                            target.id,
+                                                            artifact.id,
+                                                        );
+                                                    }
+                                                }
+                                            });
+                                        }
                                     }
 
                                     ui.horizontal(|ui| {
@@ -691,6 +773,12 @@ impl eframe::App for UndertraceApp {
                 ui.separator();
                 ui.heading("Registered Targets");
 
+                let artifacts = self
+                    .session
+                    .as_ref()
+                    .map(|session| session.artifacts.clone())
+                    .unwrap_or_default();
+
                 if let Some(targets) = self.session.as_ref().map(|session| session.targets.clone())
                 {
                     if targets.is_empty() {
@@ -769,13 +857,75 @@ impl eframe::App for UndertraceApp {
                                         ui.label(description);
                                     }
 
-                                    ui.label(format!(
-                                        "Associated artifacts: {}",
-                                        target.artifacts.len()
-                                    ));
+                                    ui.separator();
+                                    ui.label("Associated Artifacts");
+
+                                    if artifacts.is_empty() {
+                                        ui.label("No artifacts registered.");
+                                    } else {
+                                        egui::ComboBox::from_id_salt((
+                                            "target_artifact_selector",
+                                            target.id,
+                                        ))
+                                        .selected_text(
+                                            self.selected_artifact_for_target
+                                                .and_then(|id| {
+                                                    artifacts
+                                                        .iter()
+                                                        .find(|a| a.id == id)
+                                                        .map(|a| a.name.as_str())
+                                                })
+                                                .unwrap_or("Select an artifact..."),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for artifact in &artifacts {
+                                                ui.selectable_value(
+                                                    &mut self.selected_artifact_for_target,
+                                                    Some(artifact.id),
+                                                    &artifact.name,
+                                                );
+                                            }
+                                        });
+
+                                        if ui.button("Associate Artifact").clicked() {
+                                            if let Some(artifact_id) =
+                                                self.selected_artifact_for_target
+                                            {
+                                                if let Some(session) = &mut self.session {
+                                                    let _ = session.associate_artifact(
+                                                        target.id,
+                                                        artifact_id,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
 
                                     if target.artifacts.is_empty() {
                                         ui.label("No artifacts associated.");
+                                    } else {
+                                        for artifact_id in &target.artifacts {
+                                            if let Some(artifact) = artifacts
+                                                .iter()
+                                                .find(|a| a.id == *artifact_id)
+                                            {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(&artifact.name);
+
+                                                    if ui.button("Disassociate").clicked() {
+                                                        if let Some(session) =
+                                                            &mut self.session
+                                                        {
+                                                            let _ = session
+                                                                .disassociate_artifact(
+                                                                    target.id,
+                                                                    *artifact_id,
+                                                                );
+                                                        }
+                                                    }
+                                                });
+                                            }
+                                        }
                                     }
 
                                     ui.horizontal(|ui| {
