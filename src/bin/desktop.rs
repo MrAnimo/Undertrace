@@ -1,9 +1,11 @@
 use eframe::egui;
 use undertrace::domain::hypothesis::HypothesisStatus;
-use undertrace::domain::ids::TargetId;
+use undertrace::domain::artifact::Artifact;
+use undertrace::domain::ids::{ArtifactId, TargetId};
 use undertrace::domain::observation::ObservationPayload;
 use undertrace::domain::session::InvestigationSession;
 use undertrace::domain::target::{Target, TargetCategory};
+use std::path::PathBuf;
 
 struct UndertraceApp {
     selected_view: View,
@@ -15,6 +17,21 @@ struct UndertraceApp {
     edit_target_description: String,
     new_target_category: TargetCategory,
     edit_target_category: TargetCategory,
+
+    new_artifact_name: String,
+    new_artifact_description: String,
+    new_artifact_path: Option<PathBuf>,
+    new_artifact_format: String,
+    new_artifact_architecture: String,
+    new_artifact_source: String,
+
+    editing_artifact: Option<ArtifactId>,
+    edit_artifact_name: String,
+    edit_artifact_description: String,
+    edit_artifact_path: Option<PathBuf>,
+    edit_artifact_format: String,
+    edit_artifact_architecture: String,
+    edit_artifact_source: String,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -40,6 +57,21 @@ impl Default for UndertraceApp {
             edit_target_description: String::new(),
             new_target_category: TargetCategory::Unclassified,
             edit_target_category: TargetCategory::Unclassified,
+
+            new_artifact_name: String::new(),
+            new_artifact_description: String::new(),
+            new_artifact_path: None,
+            new_artifact_format: String::new(),
+            new_artifact_architecture: String::new(),
+            new_artifact_source: String::new(),
+
+            editing_artifact: None,
+            edit_artifact_name: String::new(),
+            edit_artifact_description: String::new(),
+            edit_artifact_path: None,
+            edit_artifact_format: String::new(),
+            edit_artifact_architecture: String::new(),
+            edit_artifact_source: String::new(),
         }
     }
 }
@@ -88,7 +120,9 @@ impl eframe::App for UndertraceApp {
             });
         });
 
-        egui::CentralPanel::default().show(ui, |ui| match self.selected_view {
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                match self.selected_view {
             View::Overview => {
                 ui.heading("Investigation Overview");
 
@@ -123,34 +157,260 @@ impl eframe::App for UndertraceApp {
 
             View::Artifacts => {
                 ui.heading("Artifacts");
+                ui.separator();
 
-                if let Some(session) = &self.session {
-                    if session.artifacts.is_empty() {
-                        ui.label("No artifacts loaded.");
+                let mut artifact_error = None;
+
+                ui.heading("Create Artifact");
+
+                ui.label("Name");
+                ui.text_edit_singleline(&mut self.new_artifact_name);
+
+                ui.label("Description");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.new_artifact_description)
+                        .desired_rows(2),
+                );
+
+                ui.label("File");
+
+                if ui.button("Select file...").clicked() {
+                    self.new_artifact_path = rfd::FileDialog::new().pick_file();
+                }
+
+                if let Some(path) = &self.new_artifact_path {
+                    ui.label(format!("Selected: {}", path.display()));
+                } else {
+                    ui.label("No file selected.");
+                }
+
+                ui.label("Format");
+                ui.text_edit_singleline(&mut self.new_artifact_format);
+
+                ui.label("Architecture");
+                ui.text_edit_singleline(&mut self.new_artifact_architecture);
+
+                ui.label("Source");
+                ui.text_edit_singleline(&mut self.new_artifact_source);
+
+                if ui.button("Create Artifact").clicked() {
+                    let name = self.new_artifact_name.trim();
+                    let path = self.new_artifact_path.clone();
+
+                    if name.is_empty() {
+                        artifact_error = Some("Artifact name is required.".to_string());
+                    } else if let Some(path) = path {
+                        if path.is_file() {
+                            let mut artifact = Artifact::new(name, path);
+
+                            artifact.description =
+                                optional_field(&self.new_artifact_description);
+                            artifact.format =
+                                optional_field(&self.new_artifact_format);
+                            artifact.architecture =
+                                optional_field(&self.new_artifact_architecture);
+                            artifact.source =
+                                optional_field(&self.new_artifact_source);
+
+                            if let Some(session) = &mut self.session {
+                                session.add_artifact(artifact);
+
+                                self.new_artifact_name.clear();
+                                self.new_artifact_description.clear();
+                                self.new_artifact_path = None;
+                                self.new_artifact_format.clear();
+                                self.new_artifact_architecture.clear();
+                                self.new_artifact_source.clear();
+                            }
+                        } else {
+                            artifact_error =
+                                Some("Selected path is not a valid file.".to_string());
+                        }
+                    } else {
+                        artifact_error =
+                            Some("Select a file before creating the artifact.".to_string());
+                    }
+                }
+
+                if let Some(error) = &artifact_error {
+                    ui.colored_label(egui::Color32::RED, error);
+                }
+
+                ui.separator();
+                ui.heading("Registered Artifacts");
+
+                let artifacts = self
+                    .session
+                    .as_ref()
+                    .map(|session| session.artifacts.clone());
+
+                if let Some(artifacts) = artifacts {
+                    if artifacts.is_empty() {
+                        ui.label("No artifacts registered.");
                     } else {
                         ui.label(format!(
                             "{} artifacts in this investigation",
-                            session.artifacts.len()
+                            artifacts.len()
                         ));
 
-                        ui.separator();
-
-                        for artifact in &session.artifacts {
+                        for artifact in &artifacts {
                             ui.group(|ui| {
-                                ui.heading(&artifact.name);
+                                if self.editing_artifact == Some(artifact.id) {
+                                    ui.heading("Edit Artifact");
 
-                                ui.label(format!("ID: {}", artifact.id.0));
+                                    ui.label("Name");
+                                    ui.text_edit_singleline(&mut self.edit_artifact_name);
 
-                                if let Some(format) = &artifact.format {
-                                    ui.label(format!("Format: {}", format));
-                                }
+                                    ui.label("Description");
+                                    ui.add(
+                                        egui::TextEdit::multiline(
+                                            &mut self.edit_artifact_description,
+                                        )
+                                        .desired_rows(2),
+                                    );
 
-                                if let Some(architecture) = &artifact.architecture {
-                                    ui.label(format!("Architecture: {}", architecture));
-                                }
+                                    ui.label("File");
 
-                                if let Some(source) = &artifact.source {
-                                    ui.label(format!("Source: {}", source));
+                                    if ui.button("Select file...").clicked() {
+                                        self.edit_artifact_path =
+                                            rfd::FileDialog::new().pick_file();
+                                    }
+
+                                    if let Some(path) = &self.edit_artifact_path {
+                                        ui.label(format!("Selected: {}", path.display()));
+                                    } else {
+                                        ui.label("No file selected.");
+                                    }
+
+                                    ui.label("Format");
+                                    ui.text_edit_singleline(&mut self.edit_artifact_format);
+
+                                    ui.label("Architecture");
+                                    ui.text_edit_singleline(
+                                        &mut self.edit_artifact_architecture,
+                                    );
+
+                                    ui.label("Source");
+                                    ui.text_edit_singleline(&mut self.edit_artifact_source);
+
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Save changes").clicked() {
+                                            let name =
+                                                self.edit_artifact_name.trim().to_string();
+
+                                            let path = self.edit_artifact_path.clone();
+
+                                            if name.is_empty() {
+                                                artifact_error = Some(
+                                                    "Artifact name is required.".to_string(),
+                                                );
+                                            } else if let Some(path) = path {
+                                                if path.is_file() {
+                                                    if let Some(session) = &mut self.session {
+                                                        let _ = session.update_artifact(
+                                                            artifact.id,
+                                                            name,
+                                                            optional_field(
+                                                                &self.edit_artifact_description,
+                                                            ),
+                                                            path,
+                                                            optional_field(
+                                                                &self.edit_artifact_format,
+                                                            ),
+                                                            optional_field(
+                                                                &self.edit_artifact_architecture,
+                                                            ),
+                                                            optional_field(
+                                                                &self.edit_artifact_source,
+                                                            ),
+                                                        );
+                                                    }
+
+                                                    self.editing_artifact = None;
+                                                    self.edit_artifact_name.clear();
+                                                    self.edit_artifact_description.clear();
+                                                    self.edit_artifact_path = None;
+                                                    self.edit_artifact_format.clear();
+                                                    self.edit_artifact_architecture.clear();
+                                                    self.edit_artifact_source.clear();
+                                                } else {
+                                                    artifact_error = Some(
+                                                        "Selected path is not a valid file."
+                                                            .to_string(),
+                                                    );
+                                                }
+                                            } else {
+                                                artifact_error = Some(
+                                                    "Select a file before saving.".to_string(),
+                                                );
+                                            }
+                                        }
+
+                                        if ui.button("Cancel").clicked() {
+                                            self.editing_artifact = None;
+                                            self.edit_artifact_name.clear();
+                                            self.edit_artifact_description.clear();
+                                            self.edit_artifact_path = None;
+                                            self.edit_artifact_format.clear();
+                                            self.edit_artifact_architecture.clear();
+                                            self.edit_artifact_source.clear();
+                                        }
+                                    });
+                                } else {
+                                    ui.heading(&artifact.name);
+
+                                    ui.label(format!("ID: {}", artifact.id.0));
+                                    ui.label(format!("Path: {}", artifact.path.display()));
+
+                                    if let Some(description) = &artifact.description {
+                                        ui.label(format!("Description: {}", description));
+                                    }
+
+                                    if let Some(format) = &artifact.format {
+                                        ui.label(format!("Format: {}", format));
+                                    }
+
+                                    if let Some(architecture) = &artifact.architecture {
+                                        ui.label(format!("Architecture: {}", architecture));
+                                    }
+
+                                    if let Some(source) = &artifact.source {
+                                        ui.label(format!("Source: {}", source));
+                                    }
+
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Edit").clicked() {
+                                            self.edit_artifact_name =
+                                                artifact.name.clone();
+
+                                            self.edit_artifact_description =
+                                                artifact.description.clone().unwrap_or_default();
+
+                                            self.edit_artifact_path =
+                                                Some(artifact.path.clone());
+
+                                            self.edit_artifact_format =
+                                                artifact.format.clone().unwrap_or_default();
+
+                                            self.edit_artifact_architecture =
+                                                artifact.architecture.clone().unwrap_or_default();
+
+                                            self.edit_artifact_source =
+                                                artifact.source.clone().unwrap_or_default();
+
+                                            self.editing_artifact = Some(artifact.id);
+                                        }
+
+                                        if ui.button("Delete").clicked() {
+                                            if let Some(session) = &mut self.session {
+                                                let _ = session.remove_artifact(artifact.id);
+                                            }
+
+                                            if self.editing_artifact == Some(artifact.id) {
+                                                self.editing_artifact = None;
+                                            }
+                                        }
+                                    });
                                 }
                             });
 
@@ -159,6 +419,10 @@ impl eframe::App for UndertraceApp {
                     }
                 } else {
                     ui.label("No investigation session loaded.");
+                }
+
+                if let Some(error) = &artifact_error {
+                    ui.colored_label(egui::Color32::RED, error);
                 }
             }
 
@@ -547,8 +811,21 @@ impl eframe::App for UndertraceApp {
                 } else {
                     ui.label("No investigation session loaded.");
                 }
+
+                }
             }
         });
+    });
+    }
+}
+
+fn optional_field(value: &str) -> Option<String> {
+    let value = value.trim();
+
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
     }
 }
 

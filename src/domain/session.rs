@@ -56,6 +56,59 @@ impl InvestigationSession {
         self.artifacts.push(artifact);
     }
 
+    pub fn update_artifact(
+        &mut self,
+        artifact_id: ArtifactId,
+        name: impl Into<String>,
+        description: Option<String>,
+        path: impl Into<std::path::PathBuf>,
+        format: Option<String>,
+        architecture: Option<String>,
+        source: Option<String>,
+    ) -> Result<(), SessionError> {
+        let artifact = self
+            .artifacts
+            .iter_mut()
+            .find(|a| a.id == artifact_id)
+            .ok_or(SessionError::ArtifactNotFound)?;
+
+        artifact.update(
+            name,
+            description,
+            path,
+            format,
+            architecture,
+            source,
+        );
+
+        Ok(())
+    }
+
+    pub fn remove_artifact(
+        &mut self,
+        artifact_id: ArtifactId,
+    ) -> Result<(), SessionError> {
+        let index = self
+            .artifacts
+            .iter()
+            .position(|a| a.id == artifact_id)
+            .ok_or(SessionError::ArtifactNotFound)?;
+
+        self.artifacts.remove(index);
+
+        for target in &mut self.targets {
+            target.artifacts.retain(|id| *id != artifact_id);
+        }
+
+        for observation in &mut self.observations {
+            if observation.artifact_id == Some(artifact_id) {
+                observation.artifact_id = None;
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn add_observation(&mut self, observation: Observation) -> Result<(), SessionError> {
         if let Some(id) = observation.artifact_id {
             if !self.artifacts.iter().any(|a| a.id == id) {
