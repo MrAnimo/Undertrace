@@ -4,8 +4,12 @@ use std::path::PathBuf;
 use crate::domain::ids::{ArtifactId, TargetId};
 use crate::domain::session::InvestigationSession;
 use crate::domain::target::TargetCategory;
+use crate::gui::theme::config::ThemeConfig;
+use crate::gui::theme::style::apply_style;
 
 pub struct UndertraceApp {
+    pub(super) theme: ThemeConfig,
+    theme_applied: bool,
     pub(super) selected_view: View,
     pub(super) session: Option<InvestigationSession>,
 
@@ -52,6 +56,8 @@ pub enum View {
 impl Default for UndertraceApp {
     fn default() -> Self {
         Self {
+            theme: ThemeConfig::default(),
+            theme_applied: false,
             selected_view: View::Overview,
             session: Some(InvestigationSession::new("Untitled Investigation")),
 
@@ -99,6 +105,16 @@ impl UndertraceApp {
 
 impl eframe::App for UndertraceApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.theme_applied {
+            apply_style(
+                ui.ctx(),
+                &self.theme.style,
+                &self.theme.colors,
+            );
+
+            self.theme_applied = true;
+        }
+
         egui::Panel::top("top_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Undertrace");
