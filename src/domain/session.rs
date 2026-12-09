@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{
+    analysis::{Analysis, AnalysisMode, AnalysisStatus},
     artifact::Artifact,
     hypothesis::{Evidence, Hypothesis},
     ids::*,
@@ -25,6 +26,24 @@ pub enum SessionError {
 
     #[error("Target not found")]
     TargetNotFound,
+
+    #[error("Analysis not found")]
+    AnalysisNotFound,
+
+    #[error("Artifact is referenced by an analysis")]
+    ArtifactInUseByAnalysis,
+
+    #[error("Target is referenced by an analysis")]
+    TargetInUseByAnalysis,
+
+    #[error("Static analysis requires an artifact")]
+    StaticAnalysisRequiresArtifact,
+
+    #[error("Execution flow requires a target")]
+    ExecutionFlowRequiresTarget,
+
+    #[error("Analysis requires at least one reference")]
+    AnalysisRequiresReference,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +56,9 @@ pub struct InvestigationSession {
     pub hypotheses: Vec<Hypothesis>,
     pub evidence: Vec<Evidence>,
     pub targets: Vec<Target>,
+
+    #[serde(default)]
+    pub analyses: Vec<Analysis>,
 }
 
 impl InvestigationSession {
@@ -49,6 +71,7 @@ impl InvestigationSession {
             hypotheses: Vec::new(),
             evidence: Vec::new(),
             targets: Vec::new(),
+            analyses: Vec::new(),
         }
     }
 
@@ -93,6 +116,14 @@ impl InvestigationSession {
             .iter()
             .position(|a| a.id == artifact_id)
             .ok_or(SessionError::ArtifactNotFound)?;
+
+        if self
+            .analyses
+            .iter()
+            .any(|analysis| analysis.artifact_id == Some(artifact_id))
+        {
+            return Err(SessionError::ArtifactInUseByAnalysis);
+        }
 
         self.artifacts.remove(index);
 
@@ -239,6 +270,14 @@ impl InvestigationSession {
             .position(|t| t.id == target_id)
             .ok_or(SessionError::TargetNotFound)?;
 
+        if self
+            .analyses
+            .iter()
+            .any(|analysis| analysis.target_id == Some(target_id))
+        {
+            return Err(SessionError::TargetInUseByAnalysis);
+        }
+
         self.targets.remove(index);
 
         for observation in &mut self.observations {
@@ -248,5 +287,221 @@ impl InvestigationSession {
         }
 
         Ok(())
+    }
+
+    pub fn add_analysis(
+        &mut self,
+        mode: AnalysisMode,
+        artifact_id: Option<ArtifactId>,
+        target_id: Option<TargetId>,
+    ) -> Result<AnalysisId, SessionError> {
+        self.validate_analysis(mode, artifact_id, target_id)?;
+
+        let analysis = Analysis::new(mode, artifact_id, target_id);
+        let analysis_id = analysis.id;
+
+        self.analyses.push(analysis);
+
+        Ok(analysis_id)
+    }
+
+    pub fn update_analysis(
+        &mut self,
+        analysis_id: AnalysisId,
+        mode: AnalysisMode,
+        artifact_id: Option<ArtifactId>,
+        target_id: Option<TargetId>,
+    ) -> Result<(), SessionError> {
+        self.validate_analysis(mode, artifact_id, target_id)?;
+
+        let analysis = self
+            .analyses
+            .iter_mut()
+            .find(|a| a.id == analysis_id)
+            .ok_or(SessionError::AnalysisNotFound)?;
+
+        analysis.update(mode, artifact_id, target_id);
+
+        Ok(())
+    }
+
+    pub fn set_analysis_status(
+        &mut self,
+        analysis_id: AnalysisId,
+        status: AnalysisStatus,
+    ) -> Result<(), SessionError> {
+        let analysis = self
+            .analyses
+            .iter_mut()
+            .find(|a| a.id == analysis_id)
+            .ok_or(SessionError::AnalysisNotFound)?;
+
+        analysis.set_status(status);
+
+        Ok(())
+    }
+
+    pub fn remove_analysis(
+        &mut self,
+        analysis_id: AnalysisId,
+    ) -> Result<(), SessionError> {
+        let index = self
+            .analyses
+            .iter()
+            .position(|a| a.id == analysis_id)
+            .ok_or(SessionError::AnalysisNotFound)?;
+
+        self.analyses.remove(index);
+
+        Ok(())
+    }
+
+    fn validate_analysis(
+        &self,
+        mode: AnalysisMode,
+        artifact_id: Option<ArtifactId>,
+        target_id: Option<TargetId>,
+    ) -> Result<(), SessionError> {
+        if let Some(id) = artifact_id {
+            if !self.artifacts.iter().any(|a| a.id == id) {
+                return Err(SessionError::ArtifactNotFound);
+            }
+        }
+
+        if let Some(id) = target_id {
+            if !self.targets.iter().any(|t| t.id == id) {
+                return Err(SessionError::TargetNotFound);
+            }
+        }
+
+        match mode {
+            AnalysisMode::Static if artifact_id.is_none() => {
+                return Err(SessionError::StaticAnalysisRequiresArtifact);
+            }
+
+            AnalysisMode::ExecutionFlow if target_id.is_none() => {
+                return Err(SessionError::ExecutionFlowRequiresTarget);
+            }
+
+            _ => {}
+        }
+
+        if artifact_id.is_none() && target_id.is_none() {
+            return Err(SessionError::AnalysisRequiresReference);
+        }
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::analysis::AnalysisMode;
+
+    #[test]
+    fn create_static_analysis_for_artifact() {
+        let mut session = InvestigationSession::new("Test");
+
+        let artifact = Artifact::new(
+            "Firmware",
+            "/tmp/firmware.bin",
+        );
+
+        let artifact_id = artifact.id;
+
+        session.add_artifact(artifact);
+
+        let analysis_id = session
+            .add_analysis(
+                AnalysisMode::Static,
+                Some(artifact_id),
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(session.analyses.len(), 1);
+        assert_eq!(session.analyses[0].id, analysis_id);
+        assert_eq!(
+            session.analyses[0].artifact_id,
+            Some(artifact_id)
+        );
+        assert_eq!(
+            session.analyses[0].mode,
+            AnalysisMode::Static
+        );
+    }
+
+    #[test]
+    fn static_analysis_requires_artifact() {
+        let mut session = InvestigationSession::new("Test");
+
+        let result = session.add_analysis(
+            AnalysisMode::Static,
+            None,
+            None,
+        );
+
+        assert!(matches!(
+            result,
+            Err(SessionError::StaticAnalysisRequiresArtifact)
+        ));
+
+        assert!(session.analyses.is_empty());
+    }
+
+    #[test]
+    fn static_analysis_rejects_nonexistent_artifact() {
+        let mut session = InvestigationSession::new("Test");
+
+        let artifact = Artifact::new(
+            "Firmware",
+            "/tmp/firmware.bin",
+        );
+
+        let result = session.add_analysis(
+            AnalysisMode::Static,
+            Some(artifact.id),
+            None,
+        );
+
+        assert!(matches!(
+            result,
+            Err(SessionError::ArtifactNotFound)
+        ));
+
+        assert!(session.analyses.is_empty());
+    }
+
+    #[test]
+    fn cannot_remove_artifact_used_by_analysis() {
+        let mut session = InvestigationSession::new("Test");
+
+        let artifact = Artifact::new(
+            "Firmware",
+            "/tmp/firmware.bin",
+        );
+
+        let artifact_id = artifact.id;
+
+        session.add_artifact(artifact);
+
+        session
+            .add_analysis(
+                AnalysisMode::Static,
+                Some(artifact_id),
+                None,
+            )
+            .unwrap();
+
+        let result = session.remove_artifact(artifact_id);
+
+        assert!(matches!(
+            result,
+            Err(SessionError::ArtifactInUseByAnalysis)
+        ));
+
+        assert_eq!(session.artifacts.len(), 1);
+        assert_eq!(session.analyses.len(), 1);
     }
 }

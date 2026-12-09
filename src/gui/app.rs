@@ -1,17 +1,36 @@
 use eframe::egui;
 use std::path::PathBuf;
+use std::collections::HashMap;
 
-use crate::domain::ids::{ArtifactId, TargetId};
+use crate::domain::ids::{AnalysisId, ArtifactId, TargetId};
 use crate::domain::session::InvestigationSession;
 use crate::domain::target::TargetCategory;
 use crate::gui::theme::config::ThemeConfig;
 use crate::gui::theme::style::apply_style;
+use crate::analysis::manager::Radare2Manager;
+
+pub(super) struct Radare2ConsoleState {
+    pub(super) command_input: String,
+    pub(super) output: Vec<String>,
+}
+
+impl Default for Radare2ConsoleState {
+    fn default() -> Self {
+        Self {
+            command_input: String::new(),
+            output: Vec::new(),
+        }
+    }
+}
 
 pub struct UndertraceApp {
     pub(super) theme: ThemeConfig,
     theme_applied: bool,
     pub(super) selected_view: View,
     pub(super) session: Option<InvestigationSession>,
+    pub(super) radare2_manager: Radare2Manager,
+    pub(super) active_radare2_analysis: Option<AnalysisId>,
+    pub(super) radare2_console: HashMap<AnalysisId, Radare2ConsoleState>,
 
     pub(super) new_artifact_name: String,
     pub(super) new_artifact_description: String,
@@ -40,6 +59,7 @@ pub struct UndertraceApp {
     pub(super) edit_target_category: TargetCategory,
 
     pub(super) selected_artifact_for_target: Option<ArtifactId>,
+    pub(super) selected_artifact_for_analysis: Option<ArtifactId>,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -48,6 +68,8 @@ pub enum View {
     Overview,
     Targets,
     Artifacts,
+    Analyses,
+    Radare2,
     Observations,
     Hypotheses,
     Evidence,
@@ -60,6 +82,9 @@ impl Default for UndertraceApp {
             theme_applied: false,
             selected_view: View::Overview,
             session: Some(InvestigationSession::new("Untitled Investigation")),
+            radare2_manager: Radare2Manager::default(),
+            active_radare2_analysis: None,
+            radare2_console: HashMap::new(),
 
             new_target_name: String::new(),
             new_target_description: String::new(),
@@ -86,6 +111,7 @@ impl Default for UndertraceApp {
 
             selected_artifact_for_target: None,
             selected_target_for_artifact: None,
+            selected_artifact_for_analysis: None,
         }
     }
 }
@@ -95,6 +121,8 @@ impl UndertraceApp {
         match self.selected_view {
             View::Overview => self.show_overview(ui),
             View::Artifacts => self.show_artifacts(ui),
+            View::Analyses => self.show_analyses(ui),
+            View::Radare2 => self.show_radare2(ui),
             View::Observations => self.show_observations(ui),
             View::Hypotheses => self.show_hypotheses(ui),
             View::Evidence => self.show_evidence(ui),
@@ -141,6 +169,8 @@ impl eframe::App for UndertraceApp {
 
                 ui.selectable_value(&mut self.selected_view, View::Overview, "Overview");
                 ui.selectable_value(&mut self.selected_view, View::Artifacts, "Artifacts");
+                ui.selectable_value(&mut self.selected_view, View::Analyses, "Analyses");
+                ui.selectable_value(&mut self.selected_view, View::Radare2, "Radare2");
                 ui.selectable_value(&mut self.selected_view, View::Observations, "Observations");
                 ui.selectable_value(&mut self.selected_view, View::Hypotheses, "Hypotheses");
                 ui.selectable_value(&mut self.selected_view, View::Evidence, "Evidence");

@@ -10,3 +10,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
 eframe = "0.38.0"
 rfd = "0.18.0"
+r2pipe = "0.8.0"

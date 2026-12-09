@@ -1,3 +1,6 @@
+pub mod ansi;
+pub mod radare2;
+pub mod analyses;
 pub mod overview;
 pub mod artifacts;
 pub mod observations;

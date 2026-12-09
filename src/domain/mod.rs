@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod artifact;
 pub mod hypothesis;
 pub mod ids;

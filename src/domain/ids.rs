@@ -26,3 +26,4 @@ define_id!(ObservationId);
 define_id!(HypothesisId);
 define_id!(EvidenceId);
 define_id!(TargetId);
+define_id!(AnalysisId);
