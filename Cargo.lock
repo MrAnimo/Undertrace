@@ -3354,12 +3354,14 @@ name = "undertrace"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "pollster",
  "r2pipe",
  "rfd",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+ "wgpu",
 ]
 
 [[package]]
