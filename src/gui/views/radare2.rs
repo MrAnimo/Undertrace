@@ -2,7 +2,37 @@
 use eframe::egui;
 
 use crate::analysis::manager::Radare2Event;
-use crate::gui::app::UndertraceApp;
+use crate::gui::app::{
+    Radare2ConsoleState,
+    UndertraceApp,
+};
+
+impl Radare2ConsoleState {
+    fn push_output(&mut self, output: String) {
+        let parsed = super::ansi::parse(&output);
+
+        if parsed.clear_screen {
+            self.parsed_output.clear();
+        }
+
+        // Avoid inserting an empty line when the only output
+        // was a terminal clear operation.
+        if parsed.clear_screen
+            && parsed.lines.len() == 1
+            && parsed.lines[0].spans.is_empty()
+        {
+            return;
+        }
+
+        self.parsed_output.extend(parsed.lines);
+
+        let limit = self.max_output_lines.max(1);
+
+        while self.parsed_output.len() > limit {
+            self.parsed_output.pop_front();
+        }
+    }
+}
 
 impl UndertraceApp {
     pub(in crate::gui) fn show_radare2(&mut self, ui: &mut egui::Ui) {
@@ -21,8 +51,9 @@ impl UndertraceApp {
                             self.radare2_console
                                 .entry(analysis_id)
                                 .or_default()
-                                .output
-                                .push("Radare2 session ready.".to_string());
+                                .push_output(
+                                    "Radare2 session ready.".to_string()
+                                );
                         }
 
                         Radare2Event::OpenFailed {
@@ -32,8 +63,9 @@ impl UndertraceApp {
                             self.radare2_console
                                 .entry(analysis_id)
                                 .or_default()
-                                .output
-                                .push(format!("Failed to open session: {}", error));
+                                .push_output(
+                                    format!("Failed to open session: {}", error)
+                                );
                         }
 
                         Radare2Event::CommandOutput {
@@ -44,8 +76,7 @@ impl UndertraceApp {
                             self.radare2_console
                                 .entry(analysis_id)
                                 .or_default()
-                                .output
-                                .push(output);
+                                .push_output(output);
                         }
 
                         Radare2Event::CommandFailed {
@@ -56,20 +87,22 @@ impl UndertraceApp {
                             self.radare2_console
                                 .entry(analysis_id)
                                 .or_default()
-                                .output
-                                .push(format!(
-                                    "Command '{}' failed: {}",
-                                    command,
-                                    error
-                                ));
+                                .push_output(
+                                    format!(
+                                        "Command '{}' failed: {}",
+                                        command,
+                                        error
+                                    )
+                                );
                         }
 
                         Radare2Event::Closed { analysis_id } => {
                             self.radare2_console
                                 .entry(analysis_id)
                                 .or_default()
-                                .output
-                                .push("Radare2 session closed.".to_string());
+                                .push_output(
+                                    "Radare2 session closed.".to_string()
+                                );
                         }
                     }
                 }
@@ -81,8 +114,9 @@ impl UndertraceApp {
                         self.radare2_console
                             .entry(analysis_id)
                             .or_default()
-                            .output
-                            .push(format!("Manager error: {}", error));
+                            .push_output(
+                                format!("Manager error: {}", error)
+                            );
                     }
 
                     break;
@@ -189,23 +223,77 @@ impl UndertraceApp {
 
         ui.heading("Terminal Output");
 
-        egui::ScrollArea::vertical()
-            .max_height(400.0)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                if let Some(console) =
-                    self.radare2_console.get(&analysis_id)
-                {
-                    for line in &console.output {
-                        super::ansi::render(ui, line);
+        if let Some(console) =
+            self.radare2_console.get_mut(&analysis_id)
+        {
+            ui.horizontal(|ui| {
+                ui.label("History limit:");
+
+                let response = ui.add(
+                    egui::TextEdit::singleline(
+                        &mut console.max_output_lines_input,
+                    )
+                    .desired_width(90.0)
+                    .char_limit(6),
+                );
+
+                let enter_pressed =
+                    response.has_focus()
+                    && ui.input(|input| {
+                        input.key_pressed(egui::Key::Enter)
+                    });
+
+                if response.lost_focus() || enter_pressed {
+                    if let Ok(value) =
+                        console.max_output_lines_input.parse::<usize>()
+                    {
+                        console.max_output_lines =
+                            value.clamp(100, 100_000);
                     }
+
+                    console.max_output_lines_input =
+                        console.max_output_lines.to_string();
                 }
             });
+
+            let limit = console.max_output_lines.max(1);
+
+            while console.parsed_output.len() > limit {
+                console.parsed_output.pop_front();
+            }
+        }
+
+        let terminal_max_height =
+            (ui.available_height() - 100.0).clamp(80.0, 400.0);
+
+        if let Some(console) =
+            self.radare2_console.get(&analysis_id)
+        {
+            let row_height =
+                ui.text_style_height(&egui::TextStyle::Monospace);
+
+            egui::ScrollArea::vertical()
+                .max_height(terminal_max_height)
+                .stick_to_bottom(true)
+                .show_rows(
+                    ui,
+                    row_height,
+                    console.parsed_output.len(),
+                    |ui, row_range| {
+                        for row_index in row_range {
+                            super::ansi::render_line(
+                                ui,
+                                &console.parsed_output[row_index],
+                            );
+                        }
+                    },
+                );
+        }
 
         ui.separator();
 
         // -------------------------------------------------
-        // 6. Command input
+        // 6. Command input and history navigation
         // -------------------------------------------------
 
         ui.heading("Command");
@@ -218,12 +306,78 @@ impl UndertraceApp {
                 .entry(analysis_id)
                 .or_default();
 
+            let command_input_id =
+                egui::Id::new(("radare2_command_input", analysis_id));
+
+            let input_has_focus =
+                ui.memory(|memory| memory.has_focus(command_input_id));
+
+            // Navigate backwards through command history.
+            let history_up = input_has_focus
+                && ui.input_mut(|input| {
+                    input.consume_key(
+                        egui::Modifiers::NONE,
+                        egui::Key::ArrowUp,
+                    )
+                });
+
+            if history_up && !console.command_history.is_empty() {
+                match console.history_index {
+                    None => {
+                        console.history_draft =
+                            console.command_input.clone();
+
+                        let index = console.command_history.len() - 1;
+
+                        console.history_index = Some(index);
+                        console.command_input =
+                            console.command_history[index].clone();
+                    }
+
+                    Some(index) if index > 0 => {
+                        let index = index - 1;
+
+                        console.history_index = Some(index);
+                        console.command_input =
+                            console.command_history[index].clone();
+                    }
+
+                    _ => {}
+                }
+            }
+
+            // Navigate forwards through command history.
+            let history_down = input_has_focus
+                && ui.input_mut(|input| {
+                    input.consume_key(
+                        egui::Modifiers::NONE,
+                        egui::Key::ArrowDown,
+                    )
+                });
+
+            if history_down {
+                if let Some(index) = console.history_index {
+                    if index + 1 < console.command_history.len() {
+                        let next_index = index + 1;
+
+                        console.history_index = Some(next_index);
+                        console.command_input =
+                            console.command_history[next_index].clone();
+                    } else {
+                        console.history_index = None;
+                        console.command_input =
+                            std::mem::take(&mut console.history_draft);
+                    }
+                }
+            }
+
             ui.horizontal(|ui| {
                 let response = ui.add_enabled(
                     session_active,
                     egui::TextEdit::singleline(
                         &mut console.command_input,
                     )
+                    .id(command_input_id)
                     .hint_text("Enter radare2 command...")
                     .desired_width(f32::INFINITY),
                 );
@@ -234,14 +388,22 @@ impl UndertraceApp {
                     });
 
                 let execute_clicked = ui
-                    .add_enabled(session_active, egui::Button::new("Execute"))
+                    .add_enabled(
+                        session_active,
+                        egui::Button::new("Execute"),
+                    )
                     .clicked();
 
                 if execute_clicked || enter_pressed {
                     let command = console.command_input.trim().to_string();
 
                     if !command.is_empty() {
-                        console.output.push(format!("> {}", command));
+                        console.push_output(format!("> {}", command));
+
+                        console.command_history.push(command.clone());
+                        console.history_index = None;
+                        console.history_draft.clear();
+
                         console.command_input.clear();
 
                         command_to_execute = Some(command);
@@ -262,8 +424,8 @@ impl UndertraceApp {
                 self.radare2_console
                     .entry(analysis_id)
                     .or_default()
-                    .output
-                    .push(format!("Unable to execute command: {}", error));
+                    .push_output(format!("Unable to execute command: {}", error)
+                );
             }
         }
     }

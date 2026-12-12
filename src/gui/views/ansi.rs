@@ -1,41 +1,54 @@
 
 use eframe::egui::{self, Color32, RichText};
 
+use crate::gui::app::{
+    Radare2AnsiSpan,
+    Radare2ParsedLine,
+};
+
+#[derive(Clone, Copy)]
 struct AnsiStyle {
-    foreground: Color32,
+    foreground: Option<Color32>,
     bold: bool,
 }
 
+pub(super) struct AnsiParseResult {
+    pub(super) lines: Vec<Radare2ParsedLine>,
+    pub(super) clear_screen: bool,
+}
+
 impl AnsiStyle {
-    fn new(default_color: Color32) -> Self {
+    fn new() -> Self {
         Self {
-            foreground: default_color,
+            foreground: None,
             bold: false,
         }
     }
 
-    fn reset(&mut self, default_color: Color32) {
-        self.foreground = default_color;
+    fn reset(&mut self) {
+        self.foreground = None;
         self.bold = false;
     }
 
-    fn apply_sgr(&mut self, codes: &[u8], default_color: Color32) {
+    fn apply_sgr(&mut self, codes: &[u8]) {
         let mut index = 0;
 
         while index < codes.len() {
             match codes[index] {
-                0 => self.reset(default_color),
+                0 => self.reset(),
                 1 => self.bold = true,
                 22 => self.bold = false,
 
                 30..=37 => {
-                    self.foreground = basic_color(codes[index] - 30);
+                    self.foreground =
+                        Some(basic_color(codes[index] - 30));
                 }
 
-                39 => self.foreground = default_color,
+                39 => self.foreground = None,
 
                 90..=97 => {
-                    self.foreground = bright_color(codes[index] - 90);
+                    self.foreground =
+                        Some(bright_color(codes[index] - 90));
                 }
 
                 _ => {}
@@ -74,31 +87,28 @@ fn bright_color(index: u8) -> Color32 {
     }
 }
 
-struct AnsiSpan {
-    text: String,
-    style: AnsiStyle,
-}
-
 fn push_span(
-    lines: &mut Vec<Vec<AnsiSpan>>,
+    lines: &mut Vec<Radare2ParsedLine>,
     current_text: &mut String,
-    style: &AnsiStyle,
+    style: AnsiStyle,
 ) {
     if !current_text.is_empty() {
-        lines.last_mut().unwrap().push(AnsiSpan {
-            text: std::mem::take(current_text),
-            style: AnsiStyle {
+        lines.last_mut().unwrap().spans.push(
+            Radare2AnsiSpan {
+                text: std::mem::take(current_text),
                 foreground: style.foreground,
                 bold: style.bold,
             },
-        });
+        );
     }
 }
 
-fn parse_ansi(input: &str, default_color: Color32) -> Vec<Vec<AnsiSpan>> {
-    let mut lines = vec![Vec::new()];
+/// Parses ANSI sequences once when output arrives.
+pub(super) fn parse(input: &str) -> AnsiParseResult {
+    let mut lines = vec![Radare2ParsedLine::default()];
     let mut current_text = String::new();
-    let mut style = AnsiStyle::new(default_color);
+    let mut style = AnsiStyle::new();
+    let mut clear_screen = false;
 
     let mut index = 0;
 
@@ -106,30 +116,74 @@ fn parse_ansi(input: &str, default_color: Color32) -> Vec<Vec<AnsiSpan>> {
         let remaining = &input[index..];
 
         if remaining.starts_with("\x1b[") {
-            push_span(&mut lines, &mut current_text, &style);
+            push_span(
+                &mut lines,
+                &mut current_text,
+                style,
+            );
 
             let sequence_start = index + 2;
 
-            if let Some(relative_end) = input[sequence_start..].find('m') {
-                let sequence_end = sequence_start + relative_end;
+            let sequence_end = input[sequence_start..]
+                .char_indices()
+                .find(|(_, character)| {
+                    ('@'..='~').contains(character)
+                });
 
-                let codes: Vec<u8> = if sequence_end == sequence_start {
-                    vec![0]
-                } else {
-                    input[sequence_start..sequence_end]
-                        .split(';')
-                        .filter_map(|value| value.parse::<u8>().ok())
-                        .collect()
-                };
+            if let Some((relative_end, final_character)) =
+                sequence_end
+            {
+                let parameter_end =
+                    sequence_start + relative_end;
 
-                if !codes.is_empty() {
-                    style.apply_sgr(&codes, default_color);
+                let parameters =
+                    &input[sequence_start..parameter_end];
+
+                match final_character {
+                    // Select Graphic Rendition.
+                    'm' => {
+                        let codes: Vec<u8> =
+                            if parameters.is_empty() {
+                                vec![0]
+                            } else {
+                                parameters
+                                    .split(';')
+                                    .filter_map(|value| {
+                                        value.parse::<u8>().ok()
+                                    })
+                                    .collect()
+                            };
+
+                        if !codes.is_empty() {
+                            style.apply_sgr(&codes);
+                        }
+                    }
+
+                    // Erase Display.
+                    'J' => {
+                        let mode = parameters
+                            .parse::<u8>()
+                            .unwrap_or(0);
+
+                        if mode == 2 {
+                            clear_screen = true;
+                        }
+                    }
+
+                    // Cursor Position.
+                    // We don't emulate cursor movement yet.
+                    'H' => {}
+
+                    _ => {}
                 }
 
-                index = sequence_end + 1;
+                index = parameter_end
+                    + final_character.len_utf8();
+
                 continue;
             }
 
+            // Incomplete escape sequence.
             current_text.push('\x1b');
             index += 1;
             continue;
@@ -138,8 +192,13 @@ fn parse_ansi(input: &str, default_color: Color32) -> Vec<Vec<AnsiSpan>> {
         let character = remaining.chars().next().unwrap();
 
         if character == '\n' {
-            push_span(&mut lines, &mut current_text, &style);
-            lines.push(Vec::new());
+            push_span(
+                &mut lines,
+                &mut current_text,
+                style,
+            );
+
+            lines.push(Radare2ParsedLine::default());
         } else if character != '\r' {
             current_text.push(character);
         }
@@ -147,30 +206,45 @@ fn parse_ansi(input: &str, default_color: Color32) -> Vec<Vec<AnsiSpan>> {
         index += character.len_utf8();
     }
 
-    push_span(&mut lines, &mut current_text, &style);
+    push_span(
+        &mut lines,
+        &mut current_text,
+        style,
+    );
 
-    lines
+    AnsiParseResult {
+        lines,
+        clear_screen,
+    }
 }
 
-pub(super) fn render(ui: &mut egui::Ui, input: &str) {
+/// Renders an already parsed terminal line.
+pub(super) fn render_line(
+    ui: &mut egui::Ui,
+    line: &Radare2ParsedLine,
+) {
     let default_color = ui.visuals().text_color();
-    let lines = parse_ansi(input, default_color);
 
-    for line in lines {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
 
-            for span in line {
-                let mut text = RichText::new(span.text)
-                    .monospace()
-                    .color(span.style.foreground);
+        if line.spans.is_empty() {
+            ui.label(" ");
+            return;
+        }
 
-                if span.style.bold {
-                    text = text.strong();
-                }
+        for span in &line.spans {
+            let mut text = RichText::new(span.text.clone())
+                .monospace()
+                .color(
+                    span.foreground.unwrap_or(default_color)
+                );
 
-                ui.label(text);
+            if span.bold {
+                text = text.strong();
             }
-        });
-    }
+
+            ui.label(text);
+        }
+    });
 }

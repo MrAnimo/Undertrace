@@ -1,3 +1,4 @@
+pub mod compute;
 pub mod ansi;
 pub mod radare2;
 pub mod analyses;

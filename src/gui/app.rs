@@ -1,6 +1,8 @@
 use eframe::egui;
 use std::path::PathBuf;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 use crate::domain::ids::{AnalysisId, ArtifactId, TargetId};
 use crate::domain::session::InvestigationSession;
@@ -8,17 +10,52 @@ use crate::domain::target::TargetCategory;
 use crate::gui::theme::config::ThemeConfig;
 use crate::gui::theme::style::apply_style;
 use crate::analysis::manager::Radare2Manager;
+use crate::compute::{
+    ComputeCapabilities,
+    ComputeExecution,
+    ComputePolicy,
+    ComputeRequestId,
+    ComputeRuntime,
+    ComputeRuntimeEvent,
+};
+
+#[derive(Debug, Clone)]
+pub(super) struct Radare2AnsiSpan {
+    pub(super) text: String,
+    pub(super) foreground: Option<egui::Color32>,
+    pub(super) bold: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Radare2ParsedLine {
+    pub(super) spans: Vec<Radare2AnsiSpan>,
+}
 
 pub(super) struct Radare2ConsoleState {
     pub(super) command_input: String,
-    pub(super) output: Vec<String>,
+
+    // Parsed ANSI output with a configurable history limit.
+    pub(super) parsed_output: VecDeque<Radare2ParsedLine>,
+    pub(super) max_output_lines: usize,
+
+    pub(super) command_history: Vec<String>,
+    pub(super) history_index: Option<usize>,
+    pub(super) history_draft: String,
+
+    // Editing for History limit
+    pub(super) max_output_lines_input: String,
 }
 
 impl Default for Radare2ConsoleState {
     fn default() -> Self {
         Self {
             command_input: String::new(),
-            output: Vec::new(),
+            parsed_output: VecDeque::new(),
+            max_output_lines: 5_000,
+            command_history: Vec::new(),
+            history_index: None,
+            history_draft: String::new(),
+            max_output_lines_input: "5000".to_string(),
         }
     }
 }
@@ -60,6 +97,23 @@ pub struct UndertraceApp {
 
     pub(super) selected_artifact_for_target: Option<ArtifactId>,
     pub(super) selected_artifact_for_analysis: Option<ArtifactId>,
+
+    // Compute runtime
+    pub(super) compute_runtime: Option<ComputeRuntime>,
+    pub(super) compute_runtime_error: Option<String>,
+    pub(super) compute_runtime_ready: bool,
+    pub(super) compute_worker_stopped: bool,
+
+    // Compute hardware and configuration
+    pub(super) compute_capabilities: Option<ComputeCapabilities>,
+    pub(super) compute_gpu_backend_count: usize,
+    pub(super) compute_policy: ComputePolicy,
+    pub(super) compute_selected_adapter: Option<String>,
+
+    // Compute execution state
+    pub(super) compute_pending: HashMap<ComputeRequestId, String>,
+    pub(super) compute_last_execution: Option<(ComputeRequestId, ComputeExecution)>,
+    pub(super) compute_last_error: Option<(ComputeRequestId, String)>,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -69,6 +123,7 @@ pub enum View {
     Targets,
     Artifacts,
     Analyses,
+    Compute,
     Radare2,
     Observations,
     Hypotheses,
@@ -77,6 +132,12 @@ pub enum View {
 
 impl Default for UndertraceApp {
     fn default() -> Self {
+        let (compute_runtime, compute_runtime_error) =
+            match ComputeRuntime::new() {
+                Ok(runtime) => (Some(runtime), None),
+                Err(error) => (None, Some(error.to_string())),
+            };
+
         Self {
             theme: ThemeConfig::default(),
             theme_applied: false,
@@ -112,6 +173,20 @@ impl Default for UndertraceApp {
             selected_artifact_for_target: None,
             selected_target_for_artifact: None,
             selected_artifact_for_analysis: None,
+
+            compute_runtime,
+            compute_runtime_error,
+            compute_runtime_ready: false,
+            compute_worker_stopped: false,
+
+            compute_capabilities: None,
+            compute_gpu_backend_count: 0,
+            compute_policy: ComputePolicy::Auto,
+            compute_selected_adapter: None,
+
+            compute_pending: HashMap::new(),
+            compute_last_execution: None,
+            compute_last_error: None,
         }
     }
 }
@@ -122,6 +197,7 @@ impl UndertraceApp {
             View::Overview => self.show_overview(ui),
             View::Artifacts => self.show_artifacts(ui),
             View::Analyses => self.show_analyses(ui),
+            View::Compute => self.show_compute(ui),
             View::Radare2 => self.show_radare2(ui),
             View::Observations => self.show_observations(ui),
             View::Hypotheses => self.show_hypotheses(ui),
@@ -129,10 +205,87 @@ impl UndertraceApp {
             View::Targets => self.show_targets(ui),
         }
     }
+
+    fn process_compute_events(&mut self, ctx: &egui::Context) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+
+        if let Some(runtime) = &self.compute_runtime {
+            loop {
+                match runtime.try_recv_event() {
+                    Ok(event) => events.push(event),
+
+                    Err(TryRecvError::Empty) => break,
+
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for event in events {
+            match event {
+                ComputeRuntimeEvent::Initializing => {
+                    self.compute_runtime_ready = false;
+                }
+
+                ComputeRuntimeEvent::Ready {
+                    capabilities,
+                    gpu_backend_count,
+                } => {
+                    self.compute_capabilities = Some(capabilities);
+                    self.compute_gpu_backend_count = gpu_backend_count;
+                    self.compute_runtime_ready = true;
+                    self.compute_worker_stopped = false;
+                    self.compute_runtime_error = None;
+                }
+
+                ComputeRuntimeEvent::ExecutionCompleted {
+                    request_id,
+                    execution,
+                } => {
+                    self.compute_pending.remove(&request_id);
+                    self.compute_last_error = None;
+                    self.compute_last_execution =
+                        Some((request_id, execution));
+                }
+
+                ComputeRuntimeEvent::ExecutionFailed {
+                    request_id,
+                    error,
+                } => {
+                    self.compute_pending.remove(&request_id);
+                    self.compute_last_error =
+                        Some((request_id, error));
+                }
+
+                ComputeRuntimeEvent::Stopped => {
+                    self.compute_worker_stopped = true;
+                    self.compute_runtime_ready = false;
+                }
+            }
+        }
+
+        if disconnected {
+            self.compute_worker_stopped = true;
+            self.compute_runtime_ready = false;
+        }
+
+        if (self.compute_runtime.is_some()
+            && !self.compute_runtime_ready
+            && !self.compute_worker_stopped)
+            || !self.compute_pending.is_empty()
+        {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
 }
 
 impl eframe::App for UndertraceApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.process_compute_events(ui.ctx());
         if !self.theme_applied {
             apply_style(
                 ui.ctx(),
@@ -171,6 +324,7 @@ impl eframe::App for UndertraceApp {
                 ui.selectable_value(&mut self.selected_view, View::Artifacts, "Artifacts");
                 ui.selectable_value(&mut self.selected_view, View::Analyses, "Analyses");
                 ui.selectable_value(&mut self.selected_view, View::Radare2, "Radare2");
+                ui.selectable_value(&mut self.selected_view, View::Compute, "Compute");
                 ui.selectable_value(&mut self.selected_view, View::Observations, "Observations");
                 ui.selectable_value(&mut self.selected_view, View::Hypotheses, "Hypotheses");
                 ui.selectable_value(&mut self.selected_view, View::Evidence, "Evidence");
@@ -186,9 +340,38 @@ impl eframe::App for UndertraceApp {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.selected_view == View::Radare2 {
                 self.show_current_view(ui);
-            });
+            } else {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.show_current_view(ui);
+                });
+            }
         });
+    }
+
+    fn on_exit(&mut self) {
+        eprintln!("[Undertrace] eframe called on_exit()");
+
+        if let Some(runtime) = self.compute_runtime.as_mut() {
+            match runtime.shutdown() {
+                Ok(()) => {
+                    eprintln!("[Undertrace] Compute Runtime stopped.");
+
+                    self.compute_worker_stopped = true;
+                    self.compute_runtime_ready = false;
+                }
+
+                Err(error) => {
+                    eprintln!(
+                        "[Undertrace] Compute Runtime shutdown failed: {error}"
+                    );
+
+                    self.compute_runtime_error = Some(
+                        format!("Compute Runtime shutdown failed: {error}")
+                    );
+                }
+            }
+        }
     }
 }
