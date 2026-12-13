@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use r2pipe::R2;
+use r2pipe::R2Pipe;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -19,7 +19,7 @@ pub enum Radare2Error {
 }
 
 pub struct Radare2Backend {
-    r2: R2,
+    r2: R2Pipe,
 }
 
 impl Radare2Backend {
@@ -34,10 +34,15 @@ impl Radare2Backend {
 
         let path_string = path.to_string_lossy().into_owned();
 
-        let r2 = R2::new(Some(path_string.as_str()))
-            .map_err(|error| {
-                Radare2Error::Initialization(error.to_string())
-            })?;
+        let r2 = match R2Pipe::load_native(path_string.as_str()) {
+            Ok(pipe) => pipe,
+            Err(_) => {
+                R2Pipe::spawn(path_string.as_str(), None)
+                    .map_err(|error| {
+                        Radare2Error::Initialization(error.to_string())
+                    })?
+            }
+        };
 
         Ok(Self { r2 })
     }
@@ -47,13 +52,7 @@ impl Radare2Backend {
         command: &str,
     ) -> Result<Value, Radare2Error> {
         self.r2
-            .send(command)
-            .map_err(|error| {
-                Radare2Error::Communication(error.to_string())
-            })?;
-
-        self.r2
-            .recv_json()
+            .cmdj(command)
             .map_err(|error| {
                 Radare2Error::Communication(error.to_string())
             })
@@ -64,12 +63,10 @@ impl Radare2Backend {
         command: &str,
     ) -> Result<String, Radare2Error> {
         self.r2
-            .send(command)
+            .cmd(command)
             .map_err(|error| {
                 Radare2Error::Communication(error.to_string())
-            })?;
-
-        Ok(self.r2.recv())
+            })
     }
 
     pub fn binary_info(&mut self) -> Result<Value, Radare2Error> {
@@ -81,10 +78,8 @@ impl Radare2Backend {
     }
 
     pub fn close(&mut self) -> Result<(), Radare2Error> {
-        self.r2
-            .close()
-            .map_err(|error| {
-                Radare2Error::Communication(error.to_string())
-            })
+        self.r2.close();
+
+        Ok(())
     }
 }

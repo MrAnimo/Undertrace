@@ -172,9 +172,7 @@ impl Radare2Manager {
                             let _ = backend.close();
 
                             let _ = event_sender.send(
-                                Radare2Event::Closed {
-                                    analysis_id,
-                                },
+                                Radare2Event::Closed { analysis_id }
                             );
 
                             break;

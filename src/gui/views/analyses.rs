@@ -237,8 +237,41 @@ impl UndertraceApp {
         }
 
         if let Some(analysis_id) = analysis_to_remove {
-            if let Some(session) = &mut self.session {
-                if let Err(error) = session.remove_analysis(analysis_id) {
+            let close_result =
+                if self.radare2_manager.has_session(analysis_id) {
+                    self.radare2_manager.close_session(analysis_id)
+                } else {
+                    Ok(())
+                };
+
+            match close_result {
+                Ok(()) => {
+                    let remove_result = self
+                        .session
+                        .as_mut()
+                        .map(|session| session.remove_analysis(analysis_id));
+
+                    match remove_result {
+                        Some(Ok(())) => {
+                            self.radare2_console.remove(&analysis_id);
+
+                            if self.active_radare2_analysis == Some(analysis_id) {
+                                self.active_radare2_analysis = None;
+                            }
+                        }
+
+                        Some(Err(error)) => {
+                            analysis_error = Some(error.to_string());
+                        }
+
+                        None => {
+                            analysis_error =
+                                Some("No investigation session loaded.".to_string());
+                        }
+                    }
+                }
+
+                Err(error) => {
                     analysis_error = Some(error.to_string());
                 }
             }

@@ -1,4 +1,3 @@
-
 use eframe::egui;
 
 use crate::analysis::manager::Radare2Event;
@@ -46,6 +45,29 @@ impl UndertraceApp {
         loop {
             match self.radare2_manager.try_recv_event() {
                 Ok(Some(event)) => {
+                    let event_analysis_id = match &event {
+                        Radare2Event::Ready { analysis_id }
+                        | Radare2Event::OpenFailed { analysis_id, .. }
+                        | Radare2Event::CommandOutput { analysis_id, .. }
+                        | Radare2Event::CommandFailed { analysis_id, .. }
+                        | Radare2Event::Closed { analysis_id } => *analysis_id,
+                    };
+
+                    let analysis_exists = self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| {
+                            session
+                                .analyses
+                                .iter()
+                                .any(|analysis| analysis.id == event_analysis_id)
+                        });
+
+                    // Ignore events belonging to deleted analyses.
+                    if !analysis_exists {
+                        continue;
+                    }
+
                     match event {
                         Radare2Event::Ready { analysis_id } => {
                             self.radare2_console
@@ -133,6 +155,16 @@ impl UndertraceApp {
             .as_ref()
             .map(|session| session.analyses.clone())
             .unwrap_or_default();
+
+        // Clear the active selection if its analysis no longer exists.
+
+        if self.active_radare2_analysis.is_some_and(|analysis_id| {
+            !analyses
+                .iter()
+                .any(|analysis| analysis.id == analysis_id)
+        }) {
+            self.active_radare2_analysis = None;
+        }
 
         // Select the first available session if none is selected.
 
