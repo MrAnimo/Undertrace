@@ -2,130 +2,249 @@
 
 **Runtime Investigation Environment**
 
-Undertrace is an experimental environment for investigating and reconstructing software behavior through low-level observations, execution traces, and evolving hypotheses.
+Undertrace is a Rust-based environment for investigating software artifacts, managing analysis sessions, interacting with Radare2, and executing computational workloads across CPU and GPU backends.
 
-The project aims to provide a unified workspace for examining runtime behavior, exploring program structures, connecting evidence, and maintaining multiple interpretations of an observed system.
+It combines an investigation-oriented domain model with a native desktop interface and specialized subsystems for binary analysis and hardware-accelerated computation.
 
-## Vision
+**Current version:** `0.2.0`
 
-Understanding an unfamiliar system often requires moving between different levels of abstraction.
+## Overview
 
-Undertrace aims to bridge that gap by combining:
+Undertrace is organized around an investigation session.
 
-- Low-level observation and disassembly.
-- Runtime trace exploration.
-- Structural and behavioral analysis.
-- Hypothesis-driven investigation.
-- Evidence management and provenance.
-- Persistent, exportable investigation sessions.
+An investigation can contain targets, artifacts, analyses, observations, hypotheses, and evidence. These entities provide a structured context in which technical findings can be recorded and related to the subjects being investigated.
 
-Rather than enforcing a single interpretation, Undertrace is designed to preserve the distinction between observed data and inferred meaning.
+The application currently integrates two specialized technical subsystems:
 
-## Core Concepts
+- **Radare2:** provides binary analysis sessions and an interactive command console.
+- **Compute:** provides CPU/GPU execution through a unified API, backend selection policies, and an asynchronous runtime.
 
-| Concept | Description |
+## Project direction
+
+Undertrace aims to provide an extensible environment for structured
+runtime investigation.
+
+Its central objective is to connect technical execution and analysis
+with an explicit investigation context, allowing artifacts, targets,
+observations, hypotheses, and evidence to be managed as related
+entities rather than isolated records.
+
+The project is being developed around three complementary capabilities:
+
+- **Investigation context:** represent the subjects, artifacts,
+  observations, hypotheses, and evidence involved in an investigation.
+- **Technical analysis:** integrate specialized tools and backends
+  capable of examining software artifacts and their execution.
+- **Computational execution:** provide a unified infrastructure for
+  executing workloads across different hardware backends.
+
+The long-term direction is to develop these capabilities into a
+coherent investigation environment where technical operations,
+observations, and investigative reasoning can be connected and
+examined together.
+
+## Features
+
+### Investigation management
+
+- Investigation sessions and typed entity identifiers.
+- Artifact creation, editing, and removal.
+- Target creation, editing, and removal.
+- Many-to-many associations between targets and artifacts.
+- Analysis creation, status management, and removal.
+- Observation, hypothesis, and evidence domain models.
+
+### Artifact management
+
+Artifacts represent files or other technical inputs associated with an investigation.
+
+The desktop interface supports:
+
+- Creating and editing artifact metadata.
+- Selecting an artifact file.
+- Managing artifact format, architecture, and source metadata.
+- Associating artifacts with investigation targets.
+- Removing associations and deleting artifacts.
+
+### Target management
+
+Targets represent subjects within an investigation.
+
+The interface supports:
+
+- Creating and editing targets.
+- Categorizing targets.
+- Associating multiple artifacts with targets.
+- Removing associations and deleting targets.
+
+### Analysis management
+
+Undertrace includes an analysis domain with the following modes:
+
+- Static analysis.
+- Execution-flow analysis.
+
+Analysis records have explicit lifecycle states:
+
+- Pending.
+- Running.
+- Completed.
+- Failed.
+- Cancelled.
+
+The desktop interface currently supports creating static analyses, changing their status, opening them through Radare2, and removing them.
+
+The existence of an execution-flow analysis mode does not imply that an execution-flow analysis engine is already implemented.
+
+### Radare2 integration
+
+Undertrace integrates Radare2 through an analysis backend and session manager.
+
+Current capabilities include:
+
+- Opening analysis sessions for artifacts.
+- Executing Radare2 commands.
+- Retrieving binary information.
+- Retrieving binary sections.
+- Managing multiple analysis sessions.
+- Closing analysis sessions.
+- Interactive console output with ANSI formatting.
+- Command history and configurable output history.
+
+### Compute subsystem
+
+Undertrace provides a unified computation interface with:
+
+- CPU execution backend.
+- GPU execution backend using wgpu.
+- GPU adapter discovery and capability inspection.
+- Backend selection and execution metadata.
+- Explicit execution policies.
+
+Available policies:
+
+| Policy | Behavior |
 |---|---|
-| Investigation Session | A persistent workspace containing an investigation and its evolving state. |
-| Artifact | A binary, executable, library, memory dump, or other analyzed resource. |
-| Observation | A recorded fact obtained from an analysis or observation source. |
-| Structure | An organization of related elements, potentially including provisional abstractions. |
-| Hypothesis | An interpretation or explanation that can coexist with alternatives. |
-| Evidence | An observation associated with a hypothesis and its interpretation. |
+| `Auto` | Selects an available backend according to the compute manager's selection and fallback logic. |
+| `CpuOnly` | Requires CPU execution. |
+| `GpuOnly` | Requires GPU execution. |
 
-## Investigation Workflow
+The currently implemented operation is vector addition (`VectorAdd`), returning a vector result.
 
-Undertrace supports two complementary investigation approaches.
+Execution metadata includes the selected backend, adapter information, and fallback information when applicable.
 
-### Runtime-first
+### Asynchronous Compute Runtime
 
-Begin with execution observations and progressively reconstruct structures and behavior.
+The compute runtime provides an asynchronous execution interface.
 
-### Investigation-first
+Current capabilities include:
 
-Begin with a question, locate relevant structures, and gather observations to investigate it.
-
-Neither approach is mandatory. Both operate on the same investigation model.
-
-## Project Status
-
-**Current version: 0.1.0 — Initial foundation**
-
-The project is in its early development stage.
-
-### Implemented
-
-- Initial Rust project structure.
-- Typed identifiers for investigation entities.
-- Investigation session model.
-- Artifact representation.
-- Observation model.
-- Hypothesis and evidence representation.
-- JSON serialization support through Serde.
-
-### Planned
-
-- ARM64 binary analysis and disassembly.
-- Execution trace representation and replay.
+- Runtime initialization.
+- Asynchronous request submission.
+- Request identifiers for correlating results.
+- Execution completion and failure events.
 - Runtime state inspection.
-- Structural exploration and provisional naming.
-- Evidence and hypothesis management.
-- Session persistence and recovery.
-- JSON and Markdown export.
-- GUI and TUI interfaces.
-- Live runtime observation.
+- Explicit shutdown.
 
-These are development goals, not implemented capabilities yet.
+The desktop interface integrates runtime initialization, execution status, pending requests, results, errors, and shutdown.
+
+### Investigation records
+
+The domain and desktop views include:
+
+- Observations describing instructions, register changes, memory changes, and custom data.
+- Hypotheses with explicit statuses.
+- Evidence entries referencing observations.
+- Relationships between evidence and hypotheses.
+
+The current GUI provides read-only views for observations, hypotheses, and evidence. Their presence in the domain model should not be confused with complete editing workflows.
 
 ## Architecture
 
-Undertrace is being developed in Rust.
+The project is organized into four primary modules:
 
-The initial implementation uses a shared domain model intended to support multiple interfaces and analysis sources.
+- `domain`: investigation entities and relationships.
+- `analysis`: analysis management and specialized analysis backends.
+- `compute`: computation APIs, backends, policies, capabilities, and runtime.
+- `gui`: desktop application, views, helpers, and visual theme.
 
-The architecture will evolve as the responsibilities of each subsystem become clearer.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a more detailed description.
 
-## Development
+## Current development status
 
-### Requirements
+Version `0.2.0` represents a substantial expansion beyond the initial domain foundation.
 
-- Rust toolchain
-- Cargo
+The project currently has a working desktop application, artifact and target management, analysis lifecycle management, Radare2 integration, and CPU/GPU computation infrastructure.
 
-### Build
+Some areas remain intentionally incomplete:
+
+- Persistent investigation storage and session recovery.
+- Export and import workflows.
+- Full editing workflows for observations, hypotheses, and evidence.
+- A complete execution-flow analysis engine.
+- Additional computation operations.
+- Broader runtime investigation capabilities.
+- Automated integration between analysis results and investigation records.
+
+These are development directions, not claims about existing functionality.
+
+## Scope and limitations
+
+Undertrace is under active development.
+
+Its current capabilities should be understood in terms of the
+implemented subsystems and workflows described in this document.
+
+The project does not yet provide a complete runtime instrumentation
+environment, a comprehensive dynamic analysis engine, or a persistent
+investigation management workflow.
+
+Architectural components and domain models may exist before their
+corresponding user-facing workflows or specialized execution engines
+are fully implemented.
+
+Future capabilities described in this repository represent development
+objectives, not guarantees of current functionality.
+
+## Running
+
+Build the project:
 
 ```bash
 cargo build
 ```
 
-### Run
+Run the desktop application:
 
 ```bash
-cargo run
+cargo run --bin desktop
 ```
 
-### Check
+The project also contains dedicated executables for exercising the compute manager, compute runtime, and Radare2 integration.
+
+For example:
 
 ```bash
-cargo check
+cargo run --bin compute_test
+cargo run --bin compute_runtime_test
 ```
 
-### Tests
+Radare2 must be available in the execution environment for the Radare2 integration to operate.
 
-```bash
-cargo test
-```
+## Technology
 
-## Design Principles
-
-1. **Observation before interpretation.** Recorded facts and inferred explanations must remain distinguishable.
-2. **Multiple hypotheses.** Competing explanations should be able to coexist.
-3. **Traceable evidence.** Hypotheses should retain their relationships with supporting or challenging observations.
-4. **Progressive abstraction.** Structures and semantic names can emerge during investigation without being treated as ground truth.
-5. **Persistent investigations.** Investigation state should be preservable, exportable, and recoverable.
-6. **Interface independence.** GUI and TUI should operate over the same underlying model.
-
+- Rust, edition 2024.
+- egui / eframe.
+- Serde and serde_json.
+- UUID.
+- thiserror.
+- r2pipe.
+- wgpu.
+- pollster.
+- rfd.
 
 ## License
 
-Undertrace is licensed under the
-[GNU Affero General Public License v3.0](LICENSE).
+Undertrace is distributed under the GNU Affero General Public License v3.0.
+
+See [LICENSE](LICENSE) for the full license text.

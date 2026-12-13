@@ -307,7 +307,7 @@ impl eframe::App for UndertraceApp {
                 ui.with_layout(
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        ui.label("v0.1.0");
+                        ui.label("v0.2.0");
                     },
                 );
             });

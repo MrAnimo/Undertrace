@@ -1,128 +1,115 @@
-# Undertrace — Architecture
+# Undertrace Architecture
 
-**Runtime Investigation Environment**
+## 1. Architectural overview
 
-## 1. Overview
+Undertrace is organized into four primary subsystems:
 
-Undertrace is designed as an extensible environment for investigating software behavior through low-level observations, execution traces, structural analysis, and hypothesis-driven exploration.
+1. Domain
+2. Analysis
+3. Compute
+4. GUI
 
-Its architecture is centered around an investigation model that preserves the relationship between:
+The domain defines the investigation model. Analysis and Compute provide specialized technical capabilities. The GUI exposes these capabilities through a native desktop application.
 
-- Analyzed artifacts.
-- Recorded observations.
-- Reconstructed structures.
-- Hypotheses and alternative interpretations.
-- Evidence and its provenance.
+```text
+                         Undertrace
+                              |
+             +----------------+----------------+
+             |                |                |
+           Domain           Analysis          Compute
+             |                |                |
+       Investigation      Radare2          Compute API
+         Session           Manager              |
+             |                |          +-----+------+
+       +-----+------+         |          |            |
+       |     |      |      Radare2       CPU          GPU
+    Targets Artifacts       Backend      Backend      Backend
+       |     |      |                              |
+       +-- Associations                         wgpu
+             |
+       Analyses, Observations,
+       Hypotheses, Evidence
 
-The architecture must support multiple analysis sources and presentation interfaces without coupling the investigation model to a specific disassembler, runtime instrumentation engine, or UI framework.
+                              |
+                             GUI
+                              |
+                 +------------+------------+
+                 |            |            |
+               Views        Helpers       Theme
+```
 
-## 2. Architectural Principles
+The diagram describes the project's major modules and their responsibilities. It does not imply that every domain entity is currently editable through the GUI or that every subsystem automatically produces investigation records.
 
-### 2.1 Observation and interpretation are separate
+## 2. Domain
 
-An observation represents information obtained from an analysis or observation source.
+Location: `src/domain/`
 
-An interpretation represents a possible explanation of that information.
-
-These must remain distinguishable throughout the system.
-
-### 2.2 Progressive abstraction
-
-Undertrace must support the progressive organization of low-level information into higher-level structures.
-
-Structures and semantic names may be provisional, automatically inferred, or user-defined.
-
-Their identity must not depend on a single interpretation.
-
-### 2.3 Multiple interpretations
-
-The investigation model must allow multiple hypotheses to coexist.
-
-Evidence can be associated with multiple hypotheses, allowing the same observation to participate in competing explanations.
-
-### 2.4 Source independence
-
-The domain model must not depend on whether an observation originated from:
-
-- Static analysis.
-- Imported execution traces.
-- Live runtime capture.
-- Manual user input.
-
-### 2.5 Interface independence
-
-GUI and TUI are different presentations of the same underlying application capabilities and investigation state.
-
-Neither interface should independently implement investigation logic.
-
-### 2.6 Persistent investigation state
-
-An investigation must be recoverable independently of an active runtime process.
-
-Sessions should eventually support saving, loading, partial export, and complete export.
-
-## 3. Core Domain Model
-
-The initial domain model is organized around the following entities.
+The domain defines the entities and relationships used to represent an investigation.
 
 ### InvestigationSession
 
-The central container for an investigation.
+`InvestigationSession` is the central container for investigation data.
 
-It currently holds:
+It manages:
 
-- A unique identifier.
-- A session name.
-- Analyzed artifacts.
-- Recorded observations.
+- Artifacts.
+- Targets.
+- Analyses.
+- Observations.
 - Hypotheses.
 - Evidence.
 
-The session represents the investigation itself, rather than merely a running process.
+It exposes operations for creating, updating, removing, and relating supported entities.
 
 ### Artifact
 
-An analyzed resource.
+An artifact represents a technical input associated with an investigation.
 
-Examples include:
+Artifacts can be associated with multiple targets. The session manages these relationships and provides operations to associate and disassociate artifacts.
 
-- Executables.
-- Shared libraries.
-- Binary files.
-- Memory dumps.
-- Other resources relevant to an investigation.
+### Target
 
-Artifacts provide stable references for observations and analysis results.
+A target represents a subject of investigation.
+
+Targets have categories and can reference multiple artifacts. The relationship between targets and artifacts is many-to-many.
+
+### Analysis
+
+An analysis represents an analytical activity associated with an artifact and/or target.
+
+Current analysis modes:
+
+- `Static`
+- `ExecutionFlow`
+
+Current lifecycle states:
+
+- `Pending`
+- `Running`
+- `Completed`
+- `Failed`
+- `Cancelled`
+
+The domain supports analysis records and status changes. The existence of a mode does not necessarily indicate the existence of its corresponding execution engine.
 
 ### Observation
 
-A recorded element obtained from an analysis source.
+Observations represent recorded technical information.
 
-The initial implementation supports these observation sources:
+Current payload variants include:
 
-| Source | Purpose |
-|---|---|
-| `StaticAnalysis` | Information obtained through static analysis. |
-| `TraceImport` | Information imported from an execution trace. |
-| `LiveCapture` | Information obtained through runtime observation. |
-| `UserInput` | Manually introduced information. |
+- `Instruction`
+- `RegisterChange`
+- `MemoryChange`
+- `Custom`
 
-The initial payload model includes:
-
-- Instructions.
-- Register changes.
-- Memory changes.
-- Custom observations.
-
-Observations may optionally reference an artifact.
+Observations also contain source information and an optional timestamp.
 
 ### Hypothesis
 
-A proposed explanation or interpretation of observed behavior.
+Hypotheses represent explanatory propositions within an investigation.
 
-Hypotheses have independent identities and statuses.
-
-The initial statuses are:
+Current statuses:
 
 - `Open`
 - `Supported`
@@ -130,280 +117,209 @@ The initial statuses are:
 - `Rejected`
 - `Archived`
 
-These statuses represent the current investigation state, not automatically calculated probabilities.
+Hypotheses can reference evidence entries.
 
 ### Evidence
 
-A relationship between an observation and an investigation hypothesis.
+Evidence entries reference observations and may contain an interpretation.
 
-Evidence references an observation and can include an interpretation describing its relevance.
+Evidence can be linked to hypotheses, allowing recorded observations to support or challenge investigative explanations.
 
-An observation can support or challenge multiple hypotheses through separate evidence associations.
+## 3. Analysis subsystem
 
-## 4. Conceptual Architecture
+Location: `src/analysis/`
 
-The intended architecture separates the system into several cooperating responsibilities.
+The analysis subsystem provides management and backend integration for analysis activities.
 
-```text
-                  Applications
-                ┌───────────────┐
-                │      GUI      │
-                ├───────────────┤
-                │      TUI      │
-                └───────┬───────┘
-                        │
-                        ▼
-                Application Layer
-                        │
-             ┌──────────┴──────────┐
-             ▼                     ▼
-       Investigation           Analysis
-         Services              Services
-             │                     │
-             ▼                     ▼
-       Domain Model          Analysis Engines
-             │                     │
-             └──────────┬──────────┘
-                        ▼
-                 Storage / Export
-```
+### Analysis manager
 
-This is a conceptual target architecture. The current implementation has not yet introduced all these layers.
+`Radare2Manager` manages Radare2 analysis sessions.
 
-## 5. Planned Subsystems
+Its public operations include:
 
-### Domain
+- `open_session`
+- `execute`
+- `close_session`
+- `has_session`
+- `session_count`
+- `try_recv_event`
 
-Defines the fundamental entities, identifiers, relationships, and domain invariants.
+The manager provides a worker-oriented interface and exposes events to its consumers.
 
-It should remain independent of UI frameworks and concrete analysis implementations.
+### Static analysis backend
 
-### Disassembly
+Location: `src/analysis/static_analysis/radare2.rs`
 
-Responsible for translating machine-code bytes into architecture-specific instruction representations.
+`Radare2Backend` provides the direct interface to Radare2.
 
-The initial target architecture is ARM64.
+Current operations include:
 
-Disassembly results should be usable as observations without requiring the domain model to depend on a specific disassembler library.
+- Opening an artifact.
+- Executing commands.
+- Retrieving binary information.
+- Retrieving binary sections.
+- Closing the backend.
 
-### Runtime and Trace
+The manager and backend separate session management from direct backend interaction.
 
-Responsible for receiving, importing, and organizing execution observations.
+## 4. Compute subsystem
 
-Its responsibilities are expected to include:
+Location: `src/compute/`
 
-- Trace ingestion.
-- Event ordering.
-- Execution context.
-- Register and memory observations.
-- Trace replay.
+The compute subsystem provides a backend-independent interface for executing computational operations.
 
-### State Model
+### Compute API
 
-Provides representations of observed state and state transitions.
+Location: `src/compute/api/`
 
-It must distinguish directly recorded information from reconstructed or inferred state.
+The API defines:
 
-### Structures
+- `ComputeOperation`
+- `ComputeResult`
+- `ComputeExecution`
+- `ComputeBackendKind`
+- `ComputeFallbackReason`
+- `ComputeError`
 
-Organizes observations into navigable structures.
+The currently implemented operation is `VectorAdd`.
 
-Examples include:
+### Backends
 
-- Instructions and code regions.
-- Candidate functions.
-- Memory regions.
-- Relationships between components.
-- Provisional semantic abstractions.
+Location: `src/compute/backend/`
 
-Structural identity and semantic interpretation must remain separate.
+#### CPU
 
-### Investigation
+`CpuBackend` provides CPU execution.
 
-Provides operations for managing investigation sessions, hypotheses, evidence, and alternative interpretations.
+#### GPU
 
-It is responsible for maintaining relationships between investigation entities.
+The GPU implementation uses wgpu.
 
-### Storage
+Its supporting components include:
 
-Responsible for serializing and recovering investigation sessions.
+- GPU adapter discovery.
+- Adapter capability inspection.
+- GPU backend initialization.
+- Device information retrieval.
 
-The initial implementation uses Serde-compatible domain structures. A dedicated persistence layer has not yet been implemented.
+### Capabilities
 
-### Export
+`ComputeCapabilities` describes the available computation environment.
 
-Responsible for producing portable investigation representations.
+It includes CPU availability and GPU adapter information.
 
-Planned formats include:
+### Compute policy
 
-- Complete investigation bundles.
-- Structured JSON exchange.
-- Markdown research reports.
+`ComputePolicy` controls backend selection:
+
+- `Auto`
+- `CpuOnly`
+- `GpuOnly`
+
+The policy makes backend requirements explicit rather than hiding them inside individual operations.
+
+### Compute manager
+
+`ComputeManager` provides the synchronous execution interface.
+
+Its responsibilities include:
+
+- Exposing compute capabilities.
+- Reporting available GPU backends.
+- Executing operations under a selected policy.
+
+### Compute runtime
+
+Location: `src/compute/runtime/`
+
+`ComputeRuntime` provides asynchronous execution.
+
+Its public interface includes:
+
+- Runtime initialization.
+- Request submission.
+- Event retrieval.
+- Completion inspection.
+- Timed event retrieval.
+- Shutdown.
+
+Requests have identifiers, allowing results and errors to be correlated with their original submissions.
+
+The runtime exposes lifecycle and execution events, including initialization, readiness, completion, failure, and shutdown.
+
+## 5. GUI subsystem
+
+Location: `src/gui/`
+
+The GUI is implemented using egui and eframe.
 
 ### Application
 
-Coordinates domain operations and analysis services for presentation interfaces.
+`UndertraceApp` maintains the application state, including:
 
-It should expose application capabilities without embedding business logic into GUI or TUI components.
+- Current investigation session.
+- Selected view.
+- Theme configuration.
+- Radare2 manager and console state.
+- Compute runtime and execution state.
+- Artifact and target editing state.
 
-## 6. Investigation Models
+The application initializes a default in-memory investigation session.
 
-Undertrace must support two complementary investigation directions.
+### Views
 
-### Runtime-first
+The current desktop application exposes:
 
-```text
-Execution Observations
-        │
-        ▼
-Patterns and Relationships
-        │
-        ▼
-Provisional Structures
-        │
-        ▼
-Hypotheses
-        │
-        ▼
-Further Investigation
-```
+| View | Responsibility |
+|---|---|
+| Overview | Investigation overview. |
+| Targets | Target management and artifact associations. |
+| Artifacts | Artifact management and target associations. |
+| Analyses | Analysis creation, status management, and Radare2 integration. |
+| Radare2 | Interactive Radare2 console. |
+| Compute | Compute configuration and execution. |
+| Observations | Observation inspection. |
+| Hypotheses | Hypothesis inspection. |
+| Evidence | Evidence inspection. |
 
-### Investigation-first
+Observations, hypotheses, and evidence currently have read-oriented GUI views. The presence of their domain entities does not imply complete GUI authoring workflows.
 
-```text
-Research Question
-        │
-        ▼
-Locate Relevant Elements
-        │
-        ▼
-Observe Runtime Behavior
-        │
-        ▼
-Collect Evidence
-        │
-        ▼
-Evaluate Hypotheses
-```
+### Theme
 
-Both approaches operate over the same domain model.
+Location: `src/gui/theme/`
 
-Investigation-first must not assume that semantic names or familiar abstractions already exist. Undertrace must provide ways to navigate and query low-level structures before their meaning is understood.
+The theme subsystem separates visual configuration from the application and its views.
 
-## 7. Data Flow
+It includes configuration, palette, motion, and styling components.
 
-A typical investigation is expected to follow this flow:
+## 6. Data representation and persistence
 
-1. An artifact is added to an investigation session.
-2. An analysis source produces observations.
-3. Observations are associated with their source and, when applicable, their artifact.
-4. Analysis services organize related observations into structures.
-5. The investigator creates or modifies hypotheses.
-6. Evidence associations connect observations to hypotheses.
-7. The investigation state is persisted and eventually exported.
+The domain entities use Serde serialization and deserialization support.
 
-The process is iterative. New observations may change structural interpretations and challenge existing hypotheses.
+However, serialization support is not equivalent to an implemented persistence system.
 
-## 8. Presentation Layer
+The current desktop application initializes an in-memory investigation session. A complete workflow for saving, loading, exporting, and recovering investigations remains outside the current implemented scope.
 
-Undertrace is intended to provide two interfaces.
+## 7. Current architectural boundaries
 
-### GUI
+The following distinctions are important when describing the current implementation:
 
-The primary interface will support:
+- Analysis records are domain entities; their existence does not mean every analysis mode has an execution engine.
+- Radare2 provides an integrated analysis backend, but its output is not automatically equivalent to a complete investigation record.
+- Compute provides an execution infrastructure, but its current operation set is limited.
+- Observations, hypotheses, and evidence exist in the domain and can be inspected through the GUI, but their full authoring workflows are not yet exposed.
+- Serialization support exists, but persistent session management is not yet implemented.
 
-- Execution exploration.
-- Disassembly navigation.
-- Structural visualization.
-- Hypothesis management.
-- Evidence exploration.
-- Investigation history.
+## 8. Development directions
 
-### TUI
+Potential extensions include:
 
-The terminal interface will expose the same investigation capabilities through a terminal-oriented workflow.
+- Persistent session storage and recovery.
+- Investigation import and export.
+- Additional compute operations.
+- Expanded static and execution-flow analysis.
+- More complete observation, hypothesis, and evidence workflows.
+- Stronger integration between analysis outputs and investigation records.
+- Expanded runtime investigation capabilities.
 
-Both interfaces must consume the same application and domain layers.
-
-## 9. Initial Repository Organization
-
-The initial implementation uses a single Rust crate.
-
-The current source organization is:
-
-```text
-src/
-├── lib.rs
-├── main.rs
-└── domain/
-    ├── mod.rs
-    ├── ids.rs
-    ├── artifact.rs
-    ├── observation.rs
-    ├── hypothesis.rs
-    └── session.rs
-```
-
-The intended architecture may eventually be separated into dedicated crates:
-
-```text
-crates/
-├── core/
-├── domain/
-├── arm64/
-├── disassembly/
-├── trace/
-├── state/
-├── structures/
-├── investigation/
-├── storage/
-└── export/
-
-apps/
-├── desktop/
-└── tui/
-```
-
-This organization is provisional. Crate boundaries should emerge from actual responsibilities and dependency relationships rather than being introduced prematurely.
-
-## 10. Current Implementation Status
-
-### Implemented
-
-- Rust project foundation.
-- Typed domain identifiers.
-- Artifact representation.
-- Observation representation.
-- Hypothesis representation.
-- Evidence representation.
-- Initial investigation session.
-- Basic entity association and validation.
-- Serde serialization and deserialization support.
-
-### Not yet implemented
-
-- Binary loading.
-- ARM64 disassembly.
-- Execution trace ingestion.
-- Runtime instrumentation.
-- State reconstruction.
-- Structural analysis.
-- Persistent session storage.
-- Import and export workflows.
-- GUI and TUI applications.
-
-## 11. Architectural Evolution
-
-The architecture is expected to evolve incrementally.
-
-Initial priorities:
-
-1. Strengthen domain invariants and automated tests.
-2. Introduce binary artifacts and ARM64 disassembly.
-3. Define a trace and event model.
-4. Implement investigation and structural operations.
-5. Introduce persistent storage and export.
-6. Develop GUI and TUI interfaces.
-7. Add live runtime observation.
-
-The guiding principle is to preserve a coherent investigation model while allowing analysis capabilities and observation sources to evolve independently.
+These directions describe possible future development, not existing functionality.
