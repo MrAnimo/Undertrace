@@ -178,32 +178,14 @@ impl UndertraceApp {
                 .map(|analysis| analysis.id);
         }
 
+
         // -------------------------------------------------
         // 3. Session tabs
         // -------------------------------------------------
 
-        ui.heading("Sessions");
-
-        let mut has_sessions = false;
-
-        ui.horizontal_wrapped(|ui| {
-            for analysis in &analyses {
-                let has_session =
-                    self.radare2_manager.has_session(analysis.id);
-
-                let has_console =
-                    self.radare2_console.contains_key(&analysis.id);
-
-                if has_session || has_console {
-                    has_sessions = true;
-
-                    ui.selectable_value(
-                        &mut self.active_radare2_analysis,
-                        Some(analysis.id),
-                        format!("{:?} · {}", analysis.mode, analysis.id.0),
-                    );
-                }
-            }
+        let has_sessions = analyses.iter().any(|analysis| {
+            self.radare2_manager.has_session(analysis.id)
+                || self.radare2_console.contains_key(&analysis.id)
         });
 
         if !has_sessions {
@@ -211,7 +193,29 @@ impl UndertraceApp {
             return;
         }
 
-        ui.separator();
+        if !self.radare2_expanded {
+            ui.heading("Sessions");
+
+            ui.horizontal_wrapped(|ui| {
+                for analysis in &analyses {
+                    let has_session =
+                        self.radare2_manager.has_session(analysis.id);
+
+                    let has_console =
+                        self.radare2_console.contains_key(&analysis.id);
+
+                    if has_session || has_console {
+                        ui.selectable_value(
+                            &mut self.active_radare2_analysis,
+                            Some(analysis.id),
+                            format!("{:?} · {}", analysis.mode, analysis.id.0),
+                        );
+                    }
+                }
+            });
+
+            ui.separator();
+        }
 
         // -------------------------------------------------
         // 4. Active analysis
@@ -230,63 +234,86 @@ impl UndertraceApp {
             return;
         };
 
-        ui.heading("Analysis Workspace");
-
-        ui.label(format!("Analysis ID: {}", analysis.id.0));
-        ui.label(format!("Mode: {:?}", analysis.mode));
-
         let session_active =
             self.radare2_manager.has_session(analysis_id);
 
-        if session_active {
-            ui.label("Radare2 session is active.");
+        if self.radare2_expanded {
+            ui.horizontal(|ui| {
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui.button("Restore").clicked() {
+                            self.radare2_expanded = false;
+                        }
+                    },
+                );
+            });
         } else {
-            ui.colored_label(
-                egui::Color32::YELLOW,
-                "Radare2 process is not active.",
-            );
-        }
+            ui.horizontal(|ui| {
+                ui.heading("Analysis Workspace");
 
-        ui.separator();
+                if ui.button("Expand").clicked() {
+                    self.radare2_expanded = true;
+                }
+            });
+
+            ui.label(format!("Analysis ID: {}", analysis.id.0));
+            ui.label(format!("Mode: {:?}", analysis.mode));
+
+            if session_active {
+                ui.label("Radare2 session is active.");
+            } else {
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    "Radare2 process is not active.",
+                );
+            }
+
+            ui.separator();
+        }
 
         // -------------------------------------------------
         // 5. Terminal output
         // -------------------------------------------------
 
-        ui.heading("Terminal Output");
+        if !self.radare2_expanded {
+            ui.heading("Terminal Output");
+        }
 
         if let Some(console) =
             self.radare2_console.get_mut(&analysis_id)
         {
-            ui.horizontal(|ui| {
-                ui.label("History limit:");
+            if !self.radare2_expanded {
+                ui.horizontal(|ui| {
+                    ui.label("History limit:");
 
-                let response = ui.add(
-                    egui::TextEdit::singleline(
-                        &mut console.max_output_lines_input,
-                    )
-                    .desired_width(90.0)
-                    .char_limit(6),
-                );
+                    let response = ui.add(
+                        egui::TextEdit::singleline(
+                            &mut console.max_output_lines_input,
+                        )
+                        .desired_width(90.0)
+                        .char_limit(6),
+                    );
 
-                let enter_pressed =
-                    response.has_focus()
-                    && ui.input(|input| {
-                        input.key_pressed(egui::Key::Enter)
-                    });
+                    let enter_pressed =
+                        response.has_focus()
+                        && ui.input(|input| {
+                            input.key_pressed(egui::Key::Enter)
+                        });
 
-                if response.lost_focus() || enter_pressed {
-                    if let Ok(value) =
-                        console.max_output_lines_input.parse::<usize>()
-                    {
-                        console.max_output_lines =
-                            value.clamp(100, 100_000);
+                    if response.lost_focus() || enter_pressed {
+                        if let Ok(value) =
+                            console.max_output_lines_input.parse::<usize>()
+                        {
+                            console.max_output_lines =
+                                value.clamp(100, 100_000);
+                        }
+
+                        console.max_output_lines_input =
+                            console.max_output_lines.to_string();
                     }
-
-                    console.max_output_lines_input =
-                        console.max_output_lines.to_string();
-                }
-            });
+                });
+            }
 
             let limit = console.max_output_lines.max(1);
 
@@ -295,8 +322,20 @@ impl UndertraceApp {
             }
         }
 
-        let terminal_max_height =
-            (ui.available_height() - 100.0).clamp(80.0, 400.0);
+
+        let command_reserved_height =
+            ui.text_style_height(&egui::TextStyle::Heading)
+            + ui.spacing().interact_size.y
+            + ui.spacing().item_spacing.y * 4.0;
+
+        let available_terminal_height =
+            (ui.available_height() - command_reserved_height).max(0.0);
+
+        let terminal_max_height = if self.radare2_expanded {
+            available_terminal_height
+        } else {
+            available_terminal_height.clamp(80.0, 400.0)
+        };
 
         if let Some(console) =
             self.radare2_console.get(&analysis_id)
@@ -304,7 +343,8 @@ impl UndertraceApp {
             let row_height =
                 ui.text_style_height(&egui::TextStyle::Monospace);
 
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
                 .max_height(terminal_max_height)
                 .stick_to_bottom(true)
                 .show_rows(

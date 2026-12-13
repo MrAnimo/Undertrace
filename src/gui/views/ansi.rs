@@ -244,7 +244,7 @@ pub(super) fn render_line(
                 text = text.strong();
             }
 
-            ui.label(text);
+            ui.add(egui::Label::new(text).extend());
         }
     });
 }

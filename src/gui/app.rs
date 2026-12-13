@@ -68,6 +68,7 @@ pub struct UndertraceApp {
     pub(super) radare2_manager: Radare2Manager,
     pub(super) active_radare2_analysis: Option<AnalysisId>,
     pub(super) radare2_console: HashMap<AnalysisId, Radare2ConsoleState>,
+    pub(super) radare2_expanded: bool,
 
     pub(super) new_artifact_name: String,
     pub(super) new_artifact_description: String,
@@ -146,6 +147,7 @@ impl Default for UndertraceApp {
             radare2_manager: Radare2Manager::default(),
             active_radare2_analysis: None,
             radare2_console: HashMap::new(),
+            radare2_expanded: false,
 
             new_target_name: String::new(),
             new_target_description: String::new(),
