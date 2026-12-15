@@ -42,6 +42,10 @@ pub(super) struct Radare2ConsoleState {
     pub(super) history_index: Option<usize>,
     pub(super) history_draft: String,
 
+    pub(super) hex_cols: usize,
+    pub(super) hex_cols_input: String,
+    pub(super) pending_hex_cols: Option<usize>,
+
     // Editing for History limit
     pub(super) max_output_lines_input: String,
 }
@@ -56,6 +60,9 @@ impl Default for Radare2ConsoleState {
             history_index: None,
             history_draft: String::new(),
             max_output_lines_input: "5000".to_string(),
+            hex_cols: 16,
+            hex_cols_input: "16".to_string(),
+            pending_hex_cols: None,
         }
     }
 }

@@ -50,6 +50,8 @@ impl UndertraceApp {
                         | Radare2Event::OpenFailed { analysis_id, .. }
                         | Radare2Event::CommandOutput { analysis_id, .. }
                         | Radare2Event::CommandFailed { analysis_id, .. }
+                        | Radare2Event::HexColumnsUpdated { analysis_id, .. }
+                        | Radare2Event::HexColumnsFailed { analysis_id, .. }
                         | Radare2Event::Closed { analysis_id } => *analysis_id,
                     };
 
@@ -116,6 +118,39 @@ impl UndertraceApp {
                                         error
                                     )
                                 );
+                        }
+
+                        Radare2Event::HexColumnsUpdated {
+                            analysis_id,
+                            columns,
+                        } => {
+                            let console = self
+                                .radare2_console
+                                .entry(analysis_id)
+                                .or_default();
+
+                            console.hex_cols = columns;
+                            console.pending_hex_cols = None;
+                            console.hex_cols_input = columns.to_string();
+                        }
+
+                        Radare2Event::HexColumnsFailed {
+                            analysis_id,
+                            columns,
+                            error,
+                        } => {
+                            let console = self
+                                .radare2_console
+                                .entry(analysis_id)
+                                .or_default();
+
+                            console.pending_hex_cols = None;
+                            console.hex_cols_input =
+                                console.hex_cols.to_string();
+
+                            console.push_output(format!(
+                                "Unable to set hex.cols={columns}: {error}"
+                            ));
                         }
 
                         Radare2Event::Closed { analysis_id } => {
@@ -280,11 +315,13 @@ impl UndertraceApp {
             ui.heading("Terminal Output");
         }
 
+        let mut hex_cols_to_set = None;
+
         if let Some(console) =
             self.radare2_console.get_mut(&analysis_id)
         {
             if !self.radare2_expanded {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("History limit:");
 
                     let response = ui.add(
@@ -312,6 +349,53 @@ impl UndertraceApp {
                         console.max_output_lines_input =
                             console.max_output_lines.to_string();
                     }
+
+                    ui.separator();
+
+                    ui.label("Hex columns:");
+
+                    let response = ui.add_enabled(
+                        session_active
+                            && console.pending_hex_cols.is_none(),
+                        egui::TextEdit::singleline(
+                            &mut console.hex_cols_input,
+                        )
+                        .desired_width(55.0)
+                        .char_limit(3),
+                    );
+
+                    let enter_pressed =
+                        response.has_focus()
+                        && ui.input(|input| {
+                            input.key_pressed(egui::Key::Enter)
+                        });
+
+                    if response.lost_focus() || enter_pressed {
+                        match console.hex_cols_input.parse::<usize>() {
+                            Ok(value) => {
+                                let value = value.clamp(1, 256);
+
+                                console.hex_cols_input =
+                                    value.to_string();
+
+                                if session_active
+                                    && value != console.hex_cols
+                                {
+                                    console.pending_hex_cols = Some(value);
+                                    hex_cols_to_set = Some(value);
+                                }
+                            }
+
+                            Err(_) => {
+                                console.hex_cols_input =
+                                    console.hex_cols.to_string();
+                            }
+                        }
+                    }
+
+                    if console.pending_hex_cols.is_some() {
+                        ui.small("Applying...");
+                    }
                 });
             }
 
@@ -322,6 +406,25 @@ impl UndertraceApp {
             }
         }
 
+        if let Some(hex_cols) = hex_cols_to_set {
+            if let Err(error) = self
+                .radare2_manager
+                .set_hex_cols(analysis_id, hex_cols)
+            {
+                if let Some(console) =
+                    self.radare2_console.get_mut(&analysis_id)
+                {
+                    console.pending_hex_cols = None;
+
+                    console.hex_cols_input =
+                        console.hex_cols.to_string();
+
+                    console.push_output(format!(
+                        "Unable to queue hex.cols={hex_cols}: {error}"
+                    ));
+                }
+            }
+        }
 
         let command_reserved_height =
             ui.text_style_height(&egui::TextStyle::Heading)

@@ -57,6 +57,17 @@ pub enum Radare2Event {
         error: String,
     },
 
+    HexColumnsUpdated {
+        analysis_id: AnalysisId,
+        columns: usize,
+    },
+
+    HexColumnsFailed {
+        analysis_id: AnalysisId,
+        columns: usize,
+        error: String,
+    },
+
     Closed {
         analysis_id: AnalysisId,
     },
@@ -64,6 +75,7 @@ pub enum Radare2Event {
 
 enum WorkerCommand {
     Execute(String),
+    SetHexColumns(usize),
     Close,
 }
 
@@ -168,6 +180,29 @@ impl Radare2Manager {
                             }
                         }
 
+                        WorkerCommand::SetHexColumns(columns) => {
+                            match backend.set_hex_cols(columns) {
+                                Ok(()) => {
+                                    let _ = event_sender.send(
+                                        Radare2Event::HexColumnsUpdated {
+                                            analysis_id,
+                                            columns,
+                                        },
+                                    );
+                                }
+
+                                Err(error) => {
+                                    let _ = event_sender.send(
+                                        Radare2Event::HexColumnsFailed {
+                                            analysis_id,
+                                            columns,
+                                            error: error.to_string(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+
                         WorkerCommand::Close => {
                             let _ = backend.close();
 
@@ -236,6 +271,22 @@ impl Radare2Manager {
 
     pub fn session_count(&self) -> usize {
         self.workers.len()
+    }
+
+    pub fn set_hex_cols(
+        &self,
+        analysis_id: AnalysisId,
+        columns: usize,
+    ) -> Result<(), Radare2ManagerError> {
+        let worker = self
+            .workers
+            .get(&analysis_id)
+            .ok_or(Radare2ManagerError::SessionNotFound)?;
+
+        worker
+            .command_sender
+            .send(WorkerCommand::SetHexColumns(columns))
+            .map_err(|_| Radare2ManagerError::WorkerUnavailable)
     }
 
     pub fn try_recv_event(

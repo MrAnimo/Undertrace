@@ -16,6 +16,9 @@ pub enum Radare2Error {
 
     #[error("Radare2 communication error: {0}")]
     Communication(String),
+
+    #[error("Invalid hex column count: {0}. Expected 1..=256.")]
+    InvalidHexColumns(usize),
 }
 
 pub struct Radare2Backend {
@@ -67,6 +70,43 @@ impl Radare2Backend {
             .map_err(|error| {
                 Radare2Error::Communication(error.to_string())
             })
+    }
+
+    pub fn set_hex_cols(
+        &mut self,
+        columns: usize,
+    ) -> Result<(), Radare2Error> {
+        if !(1..=256).contains(&columns) {
+            return Err(
+                Radare2Error::InvalidHexColumns(columns)
+            );
+        }
+
+        self.execute(&format!("e hex.cols={columns}"))?;
+
+        let output = self.execute("e hex.cols")?;
+
+        let actual = output.trim().parse::<usize>()
+            .map_err(|_| {
+                Radare2Error::Communication(
+                    format!(
+                        "Unable to verify hex.cols: {:?}",
+                        output
+                    )
+                )
+            })?;
+
+        if actual != columns {
+            return Err(
+                Radare2Error::Communication(
+                    format!(
+                        "Requested hex.cols={columns}, but Radare2 reported {actual}."
+                    )
+                )
+            );
+        }
+
+        Ok(())
     }
 
     pub fn binary_info(&mut self) -> Result<Value, Radare2Error> {
