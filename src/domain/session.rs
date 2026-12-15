@@ -4,7 +4,8 @@ use thiserror::Error;
 use super::{
     analysis::{Analysis, AnalysisMode, AnalysisStatus},
     artifact::Artifact,
-    hypothesis::{Evidence, Hypothesis},
+    evidence::Evidence,
+    hypothesis::Hypothesis,
     ids::*,
     observation::Observation,
     target::{Target, TargetCategory},
@@ -392,12 +393,91 @@ impl InvestigationSession {
 
         Ok(())
     }
+
+    pub fn update_evidence(
+        &mut self,
+        evidence_id: EvidenceId,
+        observation_id: ObservationId,
+        interpretation: Option<String>,
+    ) -> Result<(), SessionError> {
+        if !self.observations.iter().any(|o| o.id == observation_id) {
+            return Err(SessionError::ObservationNotFound);
+        }
+
+        let evidence = self.evidence
+            .iter_mut()
+            .find(|e| e.id == evidence_id)
+            .ok_or(SessionError::EvidenceNotFound)?;
+
+        evidence.update(observation_id, interpretation);
+
+        Ok(())
+    }
+
+    pub fn remove_evidence(
+        &mut self,
+        evidence_id: EvidenceId,
+    ) -> Result<(), SessionError> {
+        let index = self.evidence
+            .iter()
+            .position(|e| e.id == evidence_id)
+            .ok_or(SessionError::EvidenceNotFound)?;
+
+        self.evidence.remove(index);
+
+        for hypothesis in &mut self.hypotheses {
+            hypothesis.detach_evidence(evidence_id);
+        }
+
+        Ok(())
+    }
+
+    pub fn detach_evidence(
+        &mut self,
+        hypothesis_id: HypothesisId,
+        evidence_id: EvidenceId,
+    ) -> Result<(), SessionError> {
+        if !self.evidence.iter().any(|e| e.id == evidence_id) {
+            return Err(SessionError::EvidenceNotFound);
+        }
+
+        let hypothesis = self.hypotheses
+            .iter_mut()
+            .find(|h| h.id == hypothesis_id)
+            .ok_or(SessionError::HypothesisNotFound)?;
+
+        hypothesis.detach_evidence(evidence_id);
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::analysis::AnalysisMode;
+    use crate::domain::observation::{
+        ObservationPayload,
+        ObservationSource,
+    };
+
+    fn add_test_observation(
+        session: &mut InvestigationSession,
+    ) -> ObservationId {
+        let observation = Observation::new(
+            ObservationSource::UserInput,
+            ObservationPayload::Custom {
+                kind: "test".into(),
+                data: "test observation".into(),
+            },
+        );
+
+        let observation_id = observation.id;
+
+        session.add_observation(observation).unwrap();
+
+        observation_id
+    }
 
     #[test]
     fn create_static_analysis_for_artifact() {
@@ -503,5 +583,213 @@ mod tests {
 
         assert_eq!(session.artifacts.len(), 1);
         assert_eq!(session.analyses.len(), 1);
+    }
+
+    #[test]
+    fn update_evidence_preserves_id_and_updates_fields() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+        let updated_observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(observation_id);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        session
+            .update_evidence(
+                evidence_id,
+                updated_observation_id,
+                Some("Updated interpretation".into()),
+            )
+            .unwrap();
+
+        let updated_evidence = session
+            .evidence
+            .iter()
+            .find(|e| e.id == evidence_id)
+            .unwrap();
+
+        assert_eq!(updated_evidence.id, evidence_id);
+        assert_eq!(
+            updated_evidence.observation_id,
+            updated_observation_id
+        );
+        assert_eq!(
+            updated_evidence.interpretation.as_deref(),
+            Some("Updated interpretation")
+        );
+    }
+
+    #[test]
+    fn update_evidence_rejects_nonexistent_observation() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(observation_id);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        let result = session.update_evidence(
+            evidence_id,
+            ObservationId::new(),
+            Some("Invalid update".into()),
+        );
+
+        assert!(matches!(
+            result,
+            Err(SessionError::ObservationNotFound)
+        ));
+
+        let evidence = &session.evidence[0];
+
+        assert_eq!(evidence.id, evidence_id);
+        assert_eq!(evidence.observation_id, observation_id);
+        assert!(evidence.interpretation.is_none());
+    }
+
+    #[test]
+    fn remove_evidence_clears_hypothesis_references() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(observation_id);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        let mut first_hypothesis = Hypothesis::new(
+            "First hypothesis",
+            "First explanation",
+        );
+
+        let first_hypothesis_id = first_hypothesis.id;
+
+        first_hypothesis.attach_evidence(evidence_id);
+
+        let mut second_hypothesis = Hypothesis::new(
+            "Second hypothesis",
+            "Second explanation",
+        );
+
+        let second_hypothesis_id = second_hypothesis.id;
+
+        second_hypothesis.attach_evidence(evidence_id);
+
+        session.add_hypothesis(first_hypothesis).unwrap();
+        session.add_hypothesis(second_hypothesis).unwrap();
+
+        session.remove_evidence(evidence_id).unwrap();
+
+        assert!(session.evidence.is_empty());
+
+        assert!(
+            session.hypotheses
+                .iter()
+                .all(|h| !h.evidence.contains(&evidence_id))
+        );
+
+        assert_eq!(session.hypotheses.len(), 2);
+        assert!(session.hypotheses.iter().any(|h| h.id == first_hypothesis_id));
+        assert!(session.hypotheses.iter().any(|h| h.id == second_hypothesis_id));
+    }
+
+    #[test]
+    fn detach_evidence_preserves_other_relationships() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(observation_id);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        let mut first_hypothesis = Hypothesis::new(
+            "First hypothesis",
+            "First explanation",
+        );
+
+        let first_hypothesis_id = first_hypothesis.id;
+
+        first_hypothesis.attach_evidence(evidence_id);
+
+        let mut second_hypothesis = Hypothesis::new(
+            "Second hypothesis",
+            "Second explanation",
+        );
+
+        let second_hypothesis_id = second_hypothesis.id;
+
+        second_hypothesis.attach_evidence(evidence_id);
+
+        session.add_hypothesis(first_hypothesis).unwrap();
+        session.add_hypothesis(second_hypothesis).unwrap();
+
+        session
+            .detach_evidence(first_hypothesis_id, evidence_id)
+            .unwrap();
+
+        assert_eq!(session.evidence.len(), 1);
+
+        let first = session.hypotheses
+            .iter()
+            .find(|h| h.id == first_hypothesis_id)
+            .unwrap();
+
+        let second = session.hypotheses
+            .iter()
+            .find(|h| h.id == second_hypothesis_id)
+            .unwrap();
+
+        assert!(!first.evidence.contains(&evidence_id));
+        assert!(second.evidence.contains(&evidence_id));
+    }
+
+    #[test]
+    fn detach_evidence_validates_references() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(observation_id);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        let nonexistent_hypothesis_id = HypothesisId::new();
+
+        let result = session.detach_evidence(
+            nonexistent_hypothesis_id,
+            evidence_id,
+        );
+
+        assert!(matches!(
+            result,
+            Err(SessionError::HypothesisNotFound)
+        ));
+
+        let hypothesis = Hypothesis::new(
+            "Test hypothesis",
+            "Test explanation",
+        );
+
+        let hypothesis_id = hypothesis.id;
+
+        session.add_hypothesis(hypothesis).unwrap();
+
+        let result = session.detach_evidence(
+            hypothesis_id,
+            EvidenceId::new(),
+        );
+
+        assert!(matches!(
+            result,
+            Err(SessionError::EvidenceNotFound)
+        ));
     }
 }

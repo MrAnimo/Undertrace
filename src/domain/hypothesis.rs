@@ -53,4 +53,8 @@ impl Hypothesis {
             self.evidence.push(evidence_id);
         }
     }
+
+    pub fn detach_evidence(&mut self, evidence_id: EvidenceId) {
+        self.evidence.retain(|id| *id != evidence_id);
+    }
 }
