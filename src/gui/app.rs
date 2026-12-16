@@ -4,7 +4,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use crate::domain::ids::{AnalysisId, ArtifactId, TargetId};
+use crate::domain::ids::{
+    AnalysisId,
+    ArtifactId,
+    EvidenceId,
+    HypothesisId,
+    ObservationId,
+    TargetId,
+};
 use crate::domain::session::InvestigationSession;
 use crate::domain::target::TargetCategory;
 use crate::gui::theme::config::ThemeConfig;
@@ -122,6 +129,31 @@ pub struct UndertraceApp {
     pub(super) compute_pending: HashMap<ComputeRequestId, String>,
     pub(super) compute_last_execution: Option<(ComputeRequestId, ComputeExecution)>,
     pub(super) compute_last_error: Option<(ComputeRequestId, String)>,
+
+    // Observation Management
+    pub(super) new_observation_kind: String,
+    pub(super) new_observation_data: String,
+    pub(super) new_observation_artifact: Option<ArtifactId>,
+    pub(super) new_observation_target: Option<TargetId>,
+
+    pub(super) editing_observation: Option<ObservationId>,
+    pub(super) edit_observation_kind: String,
+    pub(super) edit_observation_data: String,
+    pub(super) edit_observation_artifact: Option<ArtifactId>,
+    pub(super) edit_observation_target: Option<TargetId>,
+
+    pub(super) observation_error: Option<String>,
+
+    // Evidence Management
+    pub(super) new_evidence_observation: Option<ObservationId>,
+    pub(super) new_evidence_interpretation: String,
+
+    pub(super) editing_evidence: Option<EvidenceId>,
+    pub(super) edit_evidence_observation: Option<ObservationId>,
+    pub(super) edit_evidence_interpretation: String,
+
+    pub(super) selected_hypothesis_for_evidence: Option<HypothesisId>,
+    pub(super) evidence_error: Option<String>,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -196,6 +228,29 @@ impl Default for UndertraceApp {
             compute_pending: HashMap::new(),
             compute_last_execution: None,
             compute_last_error: None,
+
+            new_observation_kind: String::new(),
+            new_observation_data: String::from("{}"),
+            new_observation_artifact: None,
+            new_observation_target: None,
+
+            editing_observation: None,
+            edit_observation_kind: String::new(),
+            edit_observation_data: String::from("{}"),
+            edit_observation_artifact: None,
+            edit_observation_target: None,
+
+            observation_error: None,
+
+            new_evidence_observation: None,
+            new_evidence_interpretation: String::new(),
+
+            editing_evidence: None,
+            edit_evidence_observation: None,
+            edit_evidence_interpretation: String::new(),
+
+            selected_hypothesis_for_evidence: None,
+            evidence_error: None,
         }
     }
 }

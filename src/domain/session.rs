@@ -45,6 +45,9 @@ pub enum SessionError {
 
     #[error("Analysis requires at least one reference")]
     AnalysisRequiresReference,
+
+    #[error("Observation is referenced by evidence")]
+    ObservationInUseByEvidence,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +161,61 @@ impl InvestigationSession {
         Ok(())
     }
 
+    pub fn update_observation(
+        &mut self,
+        observation_id: ObservationId,
+        artifact_id: Option<ArtifactId>,
+        target_id: Option<TargetId>,
+        payload: super::observation::ObservationPayload,
+    ) -> Result<(), SessionError> {
+        if let Some(id) = artifact_id {
+            if !self.artifacts.iter().any(|a| a.id == id) {
+                return Err(SessionError::ArtifactNotFound);
+            }
+        }
+
+        if let Some(id) = target_id {
+            if !self.targets.iter().any(|t| t.id == id) {
+                return Err(SessionError::TargetNotFound);
+            }
+        }
+
+        let observation = self
+            .observations
+            .iter_mut()
+            .find(|o| o.id == observation_id)
+            .ok_or(SessionError::ObservationNotFound)?;
+
+        observation.artifact_id = artifact_id;
+        observation.target_id = target_id;
+        observation.payload = payload;
+
+        Ok(())
+    }
+
+    pub fn remove_observation(
+        &mut self,
+        observation_id: ObservationId,
+    ) -> Result<(), SessionError> {
+        let index = self
+            .observations
+            .iter()
+            .position(|o| o.id == observation_id)
+            .ok_or(SessionError::ObservationNotFound)?;
+
+        if self
+            .evidence
+            .iter()
+            .any(|e| e.observation_id == Some(observation_id))
+        {
+            return Err(SessionError::ObservationInUseByEvidence);
+        }
+
+        self.observations.remove(index);
+
+        Ok(())
+    }
+
     pub fn add_hypothesis(&mut self, hypothesis: Hypothesis) -> Result<(), SessionError> {
         for evidence_id in &hypothesis.evidence {
             if !self.evidence.iter().any(|e| e.id == *evidence_id) {
@@ -170,12 +228,14 @@ impl InvestigationSession {
     }
 
     pub fn add_evidence(&mut self, evidence: Evidence) -> Result<(), SessionError> {
-        if !self
-            .observations
-            .iter()
-            .any(|o| o.id == evidence.observation_id)
-        {
-            return Err(SessionError::ObservationNotFound);
+        if let Some(observation_id) = evidence.observation_id {
+            if !self
+                .observations
+                .iter()
+                .any(|o| o.id == observation_id)
+            {
+                return Err(SessionError::ObservationNotFound);
+            }
         }
 
         self.evidence.push(evidence);
@@ -397,19 +457,41 @@ impl InvestigationSession {
     pub fn update_evidence(
         &mut self,
         evidence_id: EvidenceId,
-        observation_id: ObservationId,
+        observation_id: Option<ObservationId>,
         interpretation: Option<String>,
     ) -> Result<(), SessionError> {
-        if !self.observations.iter().any(|o| o.id == observation_id) {
-            return Err(SessionError::ObservationNotFound);
+        if let Some(observation_id) = observation_id {
+            if !self
+                .observations
+                .iter()
+                .any(|o| o.id == observation_id)
+            {
+                return Err(SessionError::ObservationNotFound);
+            }
         }
 
-        let evidence = self.evidence
+        let evidence = self
+            .evidence
             .iter_mut()
             .find(|e| e.id == evidence_id)
             .ok_or(SessionError::EvidenceNotFound)?;
 
         evidence.update(observation_id, interpretation);
+
+        Ok(())
+    }
+
+    pub fn detach_observation(
+        &mut self,
+        evidence_id: EvidenceId,
+    ) -> Result<(), SessionError> {
+        let evidence = self
+            .evidence
+            .iter_mut()
+            .find(|e| e.id == evidence_id)
+            .ok_or(SessionError::EvidenceNotFound)?;
+
+        evidence.observation_id = None;
 
         Ok(())
     }
@@ -592,7 +674,7 @@ mod tests {
         let observation_id = add_test_observation(&mut session);
         let updated_observation_id = add_test_observation(&mut session);
 
-        let evidence = Evidence::new(observation_id);
+        let evidence = Evidence::new(Some(observation_id));
         let evidence_id = evidence.id;
 
         session.add_evidence(evidence).unwrap();
@@ -600,7 +682,7 @@ mod tests {
         session
             .update_evidence(
                 evidence_id,
-                updated_observation_id,
+                Some(updated_observation_id),
                 Some("Updated interpretation".into()),
             )
             .unwrap();
@@ -614,7 +696,7 @@ mod tests {
         assert_eq!(updated_evidence.id, evidence_id);
         assert_eq!(
             updated_evidence.observation_id,
-            updated_observation_id
+            Some(updated_observation_id)
         );
         assert_eq!(
             updated_evidence.interpretation.as_deref(),
@@ -628,14 +710,14 @@ mod tests {
 
         let observation_id = add_test_observation(&mut session);
 
-        let evidence = Evidence::new(observation_id);
+        let evidence = Evidence::new(Some(observation_id));
         let evidence_id = evidence.id;
 
         session.add_evidence(evidence).unwrap();
 
         let result = session.update_evidence(
             evidence_id,
-            ObservationId::new(),
+            Some(ObservationId::new()),
             Some("Invalid update".into()),
         );
 
@@ -647,7 +729,7 @@ mod tests {
         let evidence = &session.evidence[0];
 
         assert_eq!(evidence.id, evidence_id);
-        assert_eq!(evidence.observation_id, observation_id);
+        assert_eq!(evidence.observation_id, Some(observation_id));
         assert!(evidence.interpretation.is_none());
     }
 
@@ -657,7 +739,7 @@ mod tests {
 
         let observation_id = add_test_observation(&mut session);
 
-        let evidence = Evidence::new(observation_id);
+        let evidence = Evidence::new(Some(observation_id));
         let evidence_id = evidence.id;
 
         session.add_evidence(evidence).unwrap();
@@ -704,7 +786,7 @@ mod tests {
 
         let observation_id = add_test_observation(&mut session);
 
-        let evidence = Evidence::new(observation_id);
+        let evidence = Evidence::new(Some(observation_id));
         let evidence_id = evidence.id;
 
         session.add_evidence(evidence).unwrap();
@@ -756,7 +838,7 @@ mod tests {
 
         let observation_id = add_test_observation(&mut session);
 
-        let evidence = Evidence::new(observation_id);
+        let evidence = Evidence::new(Some(observation_id));
         let evidence_id = evidence.id;
 
         session.add_evidence(evidence).unwrap();
@@ -791,5 +873,58 @@ mod tests {
             result,
             Err(SessionError::EvidenceNotFound)
         ));
+    }
+
+    #[test]
+    fn cannot_remove_observation_referenced_by_evidence() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(Some(observation_id));
+        session.add_evidence(evidence).unwrap();
+
+        let result = session.remove_observation(observation_id);
+
+        assert!(matches!(
+            result,
+            Err(SessionError::ObservationInUseByEvidence)
+        ));
+
+        assert_eq!(session.observations.len(), 1);
+        assert_eq!(session.evidence.len(), 1);
+    }
+
+    #[test]
+    fn can_remove_observation_after_detaching_evidence() {
+        let mut session = InvestigationSession::new("Test");
+
+        let observation_id = add_test_observation(&mut session);
+
+        let evidence = Evidence::new(Some(observation_id));
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+        session.detach_observation(evidence_id).unwrap();
+
+        session.remove_observation(observation_id).unwrap();
+
+        assert!(session.observations.is_empty());
+        assert_eq!(session.evidence.len(), 1);
+        assert_eq!(session.evidence[0].observation_id, None);
+    }
+
+    #[test]
+    fn can_create_evidence_without_observation() {
+        let mut session = InvestigationSession::new("Test");
+
+        let evidence = Evidence::new(None);
+        let evidence_id = evidence.id;
+
+        session.add_evidence(evidence).unwrap();
+
+        assert_eq!(session.evidence.len(), 1);
+        assert_eq!(session.evidence[0].id, evidence_id);
+        assert_eq!(session.evidence[0].observation_id, None);
     }
 }
